@@ -30,7 +30,7 @@ import shutil
 import sys
 import time
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 DEFAULT_CONFIG = {
@@ -1727,10 +1727,15 @@ def _vtuple(v):
     return tuple(int(x) if x.isdigit() else 0 for x in re.split(r"[.-]", v))
 
 
-def status_command(target):
-    """The status line command for a copy of the meter at `target`, quoted so any path works."""
-    if os.name == "nt":
-        return 'python -I "%s" statusline' % target  # a Windows path cannot hold a double quote
+def status_command(target, windows=None):
+    """The status line command for a copy of the meter at `target`, quoted so any path works.
+    On Windows Claude Code runs it in Git Bash, or in PowerShell without Git for Windows: double quotes and
+    forward slashes read the same in both (a Windows path cannot hold a double quote), and python.org
+    installs `python`, not `python3`."""
+    if windows is None:
+        windows = os.name == "nt"
+    if windows:
+        return 'python -I "%s" statusline' % target.replace("\\", "/")
     if re.fullmatch(r"[A-Za-z0-9_@%+=:,./-]+", target):
         return "python3 -I %s statusline" % target
     return "python3 -I '%s' statusline" % target.replace("'", "'\"'\"'")  # as shlex.quote does, without the import
@@ -1831,7 +1836,8 @@ def _is_ours(sl):
     cmd = sl.get("command") if isinstance(sl, dict) else None
     if not isinstance(cmd, str):
         return False
-    if "meter.py" in cmd and "statusline" in cmd and ("chat-cost-meter" in cmd or os.path.join(state_dir(), "meter.py") in cmd):
+    if "meter.py" in cmd and "statusline" in cmd and ("chat-cost-meter" in cmd or os.path.join(state_dir(), "meter.py") in cmd
+                                                       or os.path.join(state_dir(), "meter.py").replace("\\", "/") in cmd):
         return True
     m = re.fullmatch(r'python3? -I (\S+|"[^"]+"|\'(?:[^\']|\'"\'"\')*\') statusline', cmd.strip())
     if not m:
@@ -1871,12 +1877,17 @@ def _made_by_meter(path):
 def unsafe_state_dir(d):
     """True for a folder uninstall must never empty: a filesystem root, the home folder or one above it,
     or Claude Code's own config folder."""
-    real = os.path.realpath(d)
-    home = os.path.realpath(os.path.expanduser("~"))
-    cfg = os.path.realpath(config_dir())
-    parent = os.path.dirname(real)
-    return (parent == real or real in (home, cfg) or home.startswith(real.rstrip(os.sep) + os.sep)
-            or cfg.startswith(real.rstrip(os.sep) + os.sep))
+    def norm(p):  # real path (on Windows this also expands short 8.3 names), in the case the system compares
+        return os.path.normcase(os.path.realpath(p))
+    real = norm(d)
+    if os.path.dirname(real) == real:  # a root: "/", "C:\\" or a network share
+        return True
+    # Every name the home folder goes by: Python's own, and HOME and USERPROFILE as set (Windows uses the second,
+    # Git Bash and some tools the first).
+    keep = {norm(os.path.expanduser("~")), norm(config_dir())}
+    keep |= {norm(os.environ[k]) for k in ("HOME", "USERPROFILE") if os.environ.get(k)}
+    inside = real.rstrip(os.sep) + os.sep
+    return any(real == k or k.startswith(inside) for k in keep)
 
 
 def uninstall(apply=False, remove_mine=False):

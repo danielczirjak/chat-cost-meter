@@ -130,7 +130,8 @@ def readme_blocks(text):
 
 def write_readme():
     p = os.path.join(REPO, "README.md")
-    text = open(p, encoding="utf-8").read()
+    with open(p, encoding="utf-8") as f:
+        text = f.read()
     ex = examples()
     text = MARK.sub(lambda m: m.group(1) + ex[m.group(2)] + m.group(4), text)
     with open(p, "w", encoding="utf-8") as f:

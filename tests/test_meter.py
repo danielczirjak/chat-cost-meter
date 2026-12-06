@@ -20,6 +20,22 @@ sys.path.insert(0, HERE)
 import meter  # noqa: E402
 import make_fixtures  # noqa: E402
 
+def _load(path, **kw):
+    """json.load that closes the file (a bare open() leaves it to the garbage collector and warns)."""
+    with open(path, **kw) as f:
+        return json.load(f)
+
+
+def _dump(obj, path):
+    with open(path, "w") as f:
+        json.dump(obj, f)
+
+
+def _text(path, **kw):
+    with open(path, **kw) as f:
+        return f.read()
+
+
 SCRIPT = os.path.join(REPO, "scripts", "meter.py")
 PRICES = meter.load_prices(os.path.join(REPO, "prices.json"))
 
@@ -413,18 +429,18 @@ class TestSetupAndCli(Sandbox):
             json.dump({"model": "sonnet", "permissions": {"allow": ["Read"]}}, f)
         p = self.run_cli("setup", "--apply")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        s = json.load(open(settings))
+        s = _load(settings)
         self.assertEqual(s["model"], "sonnet")
         self.assertIn("meter.py", s["statusLine"]["command"])
         self.assertTrue(os.path.isfile(settings + ".bak-chat-cost-meter"))
         s["statusLine"]["command"] = "my-own-line"
-        json.dump(s, open(settings, "w"))
+        _dump(s, settings)
         p = self.run_cli("setup", "--apply")
         self.assertEqual(p.returncode, 1)
-        self.assertEqual(json.load(open(settings))["statusLine"]["command"], "my-own-line")
+        self.assertEqual(_load(settings)["statusLine"]["command"], "my-own-line")
         p = self.run_cli("setup", "--apply", "--force")
         self.assertEqual(p.returncode, 0)
-        self.assertIn("meter.py", json.load(open(settings))["statusLine"]["command"])
+        self.assertIn("meter.py", _load(settings)["statusLine"]["command"])
 
     def test_setup_apply_refuses_broken_settings(self):
         settings = os.path.join(self.cfgdir, "settings.json")
@@ -432,7 +448,7 @@ class TestSetupAndCli(Sandbox):
             f.write("{broken")
         p = self.run_cli("setup", "--apply")
         self.assertEqual(p.returncode, 1)
-        self.assertEqual(open(settings).read(), "{broken")
+        self.assertEqual(_text(settings), "{broken")
 
     def test_installed_copy_runs_statusline(self):
         self.run_cli("setup")
@@ -491,11 +507,11 @@ class TestAuditFixes(Sandbox):
     def test_setup_keeps_own_prices(self):
         st = os.environ["CHAT_COST_METER_HOME"]
         os.makedirs(st)
-        own = json.load(open(os.path.join(REPO, "prices.json")))
+        own = _load(os.path.join(REPO, "prices.json"))
         own["models"]["opus-5-5"] = [1, 1, 1, 1, 1]
-        json.dump(own, open(os.path.join(st, "prices.json"), "w"))
+        _dump(own, os.path.join(st, "prices.json"))
         subprocess.run([sys.executable, "-I", SCRIPT, "setup"], capture_output=True, env=self.env(), timeout=30)
-        self.assertEqual(json.load(open(os.path.join(st, "prices.json")))["models"]["opus-5-5"], [1, 1, 1, 1, 1])
+        self.assertEqual(_load(os.path.join(st, "prices.json"))["models"]["opus-5-5"], [1, 1, 1, 1, 1])
         self.assertEqual(meter.load_prices()["models"]["opus-5-5"], [1, 1, 1, 1, 1])
 
     def test_apply_keeps_symlink_mode_text_and_first_backup(self):
@@ -509,11 +525,14 @@ class TestAuditFixes(Sandbox):
         run = lambda *a: subprocess.run([sys.executable, "-I", SCRIPT, "setup"] + list(a), capture_output=True, text=True, env=self.env(), timeout=30)
         self.assertEqual(run("--apply").returncode, 0)
         self.assertTrue(os.path.islink(link))
-        self.assertEqual(os.stat(real).st_mode & 0o777, 0o600)
-        text = open(real, encoding="utf-8").read()
+        if os.name == "nt":  # Windows keeps only a read only flag, and the file stays writable
+            self.assertTrue(os.access(real, os.W_OK))
+        else:
+            self.assertEqual(os.stat(real).st_mode & 0o777, 0o600)
+        text =_text(real, encoding="utf-8")
         self.assertIn("caf\u00e9", text)
         self.assertIn("statusLine", text)
-        cur = json.load(open(real, encoding="utf-8"))
+        cur = _load(real, encoding="utf-8")
         cur["statusLine"] = {"type": "command", "command": "my-own-line"}  # someone else's line, replaced on --force
         with open(real, "w", encoding="utf-8") as f:
             json.dump(cur, f, ensure_ascii=False)
@@ -521,7 +540,7 @@ class TestAuditFixes(Sandbox):
         run("--apply", "--force")
         backups = sorted(f for f in os.listdir(self.cfgdir) if ".bak-chat-cost-meter" in f)
         self.assertEqual(len(backups), 2)
-        self.assertNotIn("statusLine", open(os.path.join(self.cfgdir, "settings.json.bak-chat-cost-meter")).read())
+        self.assertNotIn("statusLine",_text(os.path.join(self.cfgdir, "settings.json.bak-chat-cost-meter")))
 
     def test_redacted_json_has_no_paths_or_ids(self):
         p = subprocess.run([sys.executable, "-I", SCRIPT, "report", "--json", "--redact"], capture_output=True, text=True, env=self.env(), timeout=30)
@@ -531,7 +550,7 @@ class TestAuditFixes(Sandbox):
     def test_bad_config_and_options(self):
         st = os.environ["CHAT_COST_METER_HOME"]
         os.makedirs(st)
-        json.dump({"cold_min_write_tokens": "50k", "big_chat_tokens": "lots", "cache_ttl_minutes": "x"}, open(os.path.join(st, "config.json"), "w"))
+        _dump({"cold_min_write_tokens": "50k", "big_chat_tokens": "lots", "cache_ttl_minutes": "x"}, os.path.join(st, "config.json"))
         cfg = meter.load_config()
         self.assertEqual(cfg["cold_min_write_tokens"], 50000)
         self.assertEqual(cfg["big_chat_tokens"], 200000)
@@ -685,7 +704,7 @@ class TestRound3(Sandbox):
         finally:
             meter.parse_file = old_parse
         try:
-            st = json.load(open(meter._cache_file(p)))
+            st = _load(meter._cache_file(p))
             self.assertGreater(st["offset"], 0)
             self.assertLess(st["offset"], os.path.getsize(p))
             done = meter.chat_totals(p, PRICES, self.cfg)
@@ -891,7 +910,7 @@ class TestRound3(Sandbox):
         r2 = subprocess.run([sys.executable, "-I", SCRIPT, "setup", "--apply"], capture_output=True, text=True, env=self.env())
         self.assertEqual(r2.returncode, 0, r2.stdout)
         self.assertIn("Already set up", r2.stdout)
-        self.assertEqual(json.load(open(settings))["model"], "opus")
+        self.assertEqual(_load(settings)["model"], "opus")
 
     def test_handover_without_a_log_still_names_a_path(self):
         r = subprocess.run([sys.executable, "-I", SCRIPT, "handover", "--session", "${CLAUDE_SESSION_ID}", "--cwd", "/no/such/folder"],
@@ -1167,10 +1186,10 @@ class TestUninstall(Sandbox):
         self.assertIn("Uninstall would:", dry.stdout)
         self.assertIn("1 handover brief", dry.stdout)
         self.assertTrue(os.path.isdir(os.environ["CHAT_COST_METER_HOME"]))  # a dry run changes nothing
-        self.assertIn("statusLine", open(self.settings()).read())
+        self.assertIn("statusLine",_text(self.settings()))
         done = self.cli("uninstall", "--apply")
         self.assertEqual(done.returncode, 0, done.stdout)
-        self.assertEqual(json.load(open(self.settings())), {"model": "opus", "theme": "dark"})
+        self.assertEqual(_load(self.settings()), {"model": "opus", "theme": "dark"})
         self.assertFalse(os.path.exists(os.environ["CHAT_COST_METER_HOME"]))
         self.assertEqual([f for f in os.listdir(self.cfgdir) if "chat-cost-meter" in f], [])
         self.assertIn("claude plugin uninstall chat-cost-meter@chat-cost-meter", done.stdout)
@@ -1182,9 +1201,9 @@ class TestUninstall(Sandbox):
         with open(self.settings(), "w") as f:
             json.dump({"statusLine": mine}, f)
         self.assertEqual(self.cli("setup", "--apply", "--force").returncode, 0)
-        self.assertNotEqual(json.load(open(self.settings()))["statusLine"], mine)
+        self.assertNotEqual(_load(self.settings())["statusLine"], mine)
         self.cli("uninstall", "--apply")
-        self.assertEqual(json.load(open(self.settings()))["statusLine"], mine)
+        self.assertEqual(_load(self.settings())["statusLine"], mine)
 
     def test_puts_back_a_line_added_after_the_first_setup(self):
         """No status line, setup, then a line of the user's own, then setup --force: uninstall gives that line back."""
@@ -1192,14 +1211,14 @@ class TestUninstall(Sandbox):
             json.dump({"model": "opus"}, f)
         self.assertEqual(self.cli("setup", "--apply").returncode, 0)
         mine = {"type": "command", "command": "my-later-status-line"}
-        cur = json.load(open(self.settings()))
+        cur = _load(self.settings())
         cur["statusLine"] = mine
         with open(self.settings(), "w") as f:
             json.dump(cur, f)
         time.sleep(1.1)  # the second backup gets a time stamp in its name
         self.assertEqual(self.cli("setup", "--apply", "--force").returncode, 0)
         self.cli("uninstall", "--apply")
-        self.assertEqual(json.load(open(self.settings())), {"model": "opus", "statusLine": mine})
+        self.assertEqual(_load(self.settings()), {"model": "opus", "statusLine": mine})
 
     def test_leaves_someone_elses_status_line_alone(self):
         mine = {"type": "command", "command": "my-own-status-line"}
@@ -1207,14 +1226,14 @@ class TestUninstall(Sandbox):
             json.dump({"statusLine": mine}, f)
         r = self.cli("uninstall", "--apply")
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(json.load(open(self.settings()))["statusLine"], mine)
+        self.assertEqual(_load(self.settings())["statusLine"], mine)
 
     def test_broken_settings_are_not_touched(self):
         with open(self.settings(), "w") as f:
             f.write("{broken")
         r = self.cli("uninstall", "--apply")
         self.assertEqual(r.returncode, 1)
-        self.assertEqual(open(self.settings()).read(), "{broken")
+        self.assertEqual(_text(self.settings()), "{broken")
 
 
 class TestUninstallSafety(Sandbox):
@@ -1314,7 +1333,7 @@ class TestUninstallSafety(Sandbox):
         with open(self.settings(), "w") as f:
             json.dump({"statusLine": ours, "theme": "dark"}, f)
         r = self.cli("uninstall", "--apply")
-        self.assertEqual(json.load(open(self.settings())), {"theme": "dark"})
+        self.assertEqual(_load(self.settings()), {"theme": "dark"})
         self.assertTrue(os.path.exists(self.settings() + ".bak-chat-cost-meter"))  # kept, and named
         self.assertIn("kept", r.stdout)
 
@@ -1337,14 +1356,14 @@ class TestUninstallSafety(Sandbox):
             json.dump({"statusLine": ours}, f)
         r = self.cli("setup", "--apply")
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn(os.environ["CHAT_COST_METER_HOME"], json.load(open(self.settings()))["statusLine"]["command"])
+        self.assertIn(os.environ["CHAT_COST_METER_HOME"], _load(self.settings())["statusLine"]["command"])
 
     @unittest.skipIf(os.name == "nt", "Windows paths cannot hold a double quote")
     def test_odd_characters_in_the_path(self):
         odd = os.path.join(self.tmp, 'my "odd" folder\'s name')
         r = self.cli("setup", "--apply", CHAT_COST_METER_HOME=odd)
         self.assertEqual(r.returncode, 0, r.stdout)
-        cmd = json.load(open(self.settings()))["statusLine"]["command"]
+        cmd = _load(self.settings())["statusLine"]["command"]
         p = subprocess.run(cmd, shell=True, input="{}", capture_output=True, text=True, env=dict(self.env(), CHAT_COST_METER_HOME=odd))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("new chat", p.stdout)
@@ -1481,7 +1500,7 @@ class TestAuditRound(Sandbox):
         base = []
         for dp, dn, fn in os.walk(self.root):
             for f in sorted(fn):
-                for line in open(os.path.join(dp, f)):
+                for line in _text(os.path.join(dp, f)).splitlines(True):
                     try:
                         base.append(json.loads(line))
                     except ValueError:
@@ -1706,14 +1725,11 @@ class TestFableReview(_LoopHelpers, Sandbox):
     def test_imports_are_the_nine_on_the_trust_page(self):
         import re as _re
         found = set()
-        for line in open(SCRIPT, encoding="utf-8"):
+        for line in _text(SCRIPT, encoding="utf-8").splitlines(True):
             m = _re.match(r"\s*(?:import|from) (\w+)", line)
             if m:
                 found.add(m.group(1))
         self.assertEqual(found, {"calendar", "hashlib", "html", "json", "os", "re", "shutil", "sys", "time"})
-        self.assertEqual(meter.status_command("/a b/it's/meter.py"), "python3 -I '/a b/it'\"'\"'s/meter.py' statusline")
-        self.assertEqual(meter.status_command("/home/sample/.claude/chat-cost-meter/meter.py"),
-                         "python3 -I /home/sample/.claude/chat-cost-meter/meter.py statusline")
 
     # ---- M8. Uninstall with a custom folder
 
@@ -1758,7 +1774,7 @@ class TestFableReview(_LoopHelpers, Sandbox):
     # ---- M9. Every cold cause the report can print is named in the README
 
     def test_readme_names_every_cold_cause(self):
-        readme = open(os.path.join(REPO, "README.md"), encoding="utf-8").read()
+        readme =_text(os.path.join(REPO, "README.md"), encoding="utf-8")
         for cause in (meter.CAUSE_BREAK, meter.CAUSE_SWITCH, "break of 5 minutes or more", "no break or switch seen"):
             self.assertIn(cause, readme)
 
@@ -1779,7 +1795,7 @@ class TestReadmeExamples(unittest.TestCase):
 
     def test_readme_matches_real_output(self):
         import readme_examples
-        blocks = readme_examples.readme_blocks(open(os.path.join(REPO, "README.md"), encoding="utf-8").read())
+        blocks = readme_examples.readme_blocks(_text(os.path.join(REPO, "README.md"), encoding="utf-8"))
         made = readme_examples.examples()
         self.assertEqual(sorted(blocks), sorted(made))
         for k in made:
@@ -1880,6 +1896,49 @@ class TestReadyToPublish(unittest.TestCase):
                       % (self.GITHUB, plugin["name"], market["name"]), readme)
         self.assertIn("`/plugin marketplace add %s`" % self.GITHUB, readme)
         self.assertIn("github.com/%s/issues" % self.GITHUB, readme)
+
+
+
+class TestWindows(Sandbox):
+    """Added 6 Dec 2026 after the first CI run on Windows. Each platform's form is checked on every platform."""
+
+    def test_status_command_on_mac_and_linux(self):
+        self.assertEqual(meter.status_command("/a b/it's/meter.py", windows=False),
+                         "python3 -I '/a b/it'\"'\"'s/meter.py' statusline")
+        self.assertEqual(meter.status_command("/home/sample/.claude/chat-cost-meter/meter.py", windows=False),
+                         "python3 -I /home/sample/.claude/chat-cost-meter/meter.py statusline")
+
+    def test_status_command_on_windows(self):
+        # Claude Code runs it in Git Bash, or in PowerShell without Git for Windows: double quotes and forward
+        # slashes read the same in both, and python.org installs `python`, not `python3`.
+        self.assertEqual(meter.status_command("D:\\Profiles\\Sam Lee\\.claude\\chat-cost-meter\\meter.py", windows=True),
+                         'python -I "D:/Profiles/Sam Lee/.claude/chat-cost-meter/meter.py" statusline')
+        self.assertEqual(meter.status_command("C:\\it's\\meter.py", windows=True), 'python -I "C:/it\'s/meter.py" statusline')
+
+    def test_windows_command_is_recognised_as_ours(self):
+        d = os.path.join(self.tmp, "my tools")
+        os.makedirs(d)
+        target = os.path.join(d, "meter.py")
+        shutil.copy(SCRIPT, target)
+        self.assertTrue(meter._is_ours({"command": meter.status_command(target, windows=True)}))
+        self.assertFalse(meter._is_ours({"command": 'python -I "C:/bin/meter.py" statusline --mine'}))
+
+    def test_home_from_either_variable_is_refused(self):
+        a, b = os.path.join(self.tmp, "home-a"), os.path.join(self.tmp, "Home-B")
+        os.makedirs(a)
+        os.makedirs(b)
+        old = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+        os.environ["HOME"], os.environ["USERPROFILE"] = a, b
+        try:
+            for d in (a, b, os.path.join(b, "")):
+                self.assertTrue(meter.unsafe_state_dir(d), d)
+            self.assertFalse(meter.unsafe_state_dir(os.path.join(a, "work")))
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 if __name__ == "__main__":

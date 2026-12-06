@@ -1,6 +1,6 @@
 {
   "name": "chat-cost-meter",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Shows why your Claude Code usage drained: chat size and estimated cost in the status line, a warning when a chat is big or its cache has gone cold, a handover brief for a fresh chat, and a local report of where usage went.",
   "author": {"name": "Daniel Czirjak"},
   "homepage": "https://github.com/danielczirjak/chat-cost-meter",
