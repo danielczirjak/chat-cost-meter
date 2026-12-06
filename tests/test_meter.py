@@ -1356,7 +1356,9 @@ class TestUninstallSafety(Sandbox):
             json.dump({"statusLine": ours}, f)
         r = self.cli("setup", "--apply")
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn(os.environ["CHAT_COST_METER_HOME"], _load(self.settings())["statusLine"]["command"])
+        # compared as setup writes it: on Windows that form has forward slashes
+        self.assertEqual(_load(self.settings())["statusLine"]["command"],
+                         meter.status_command(os.path.join(os.environ["CHAT_COST_METER_HOME"], "meter.py")))
 
     @unittest.skipIf(os.name == "nt", "Windows paths cannot hold a double quote")
     def test_odd_characters_in_the_path(self):

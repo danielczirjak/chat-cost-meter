@@ -205,8 +205,8 @@ On 5 and 6 Dec 2026, on macOS, with Claude Code 2.1.331, Python 3.15 and Python 
 
 On GitHub Actions (`.github/workflows/test.yml`), every push runs the unit tests and a clean install walk (setup, the report, the status line command exactly as setup wrote it, uninstall) on Linux, macOS and Windows, with Python 3.9 and 3.13 (Python 3.9 on Linux runs on Ubuntu 24.04, because Ubuntu 26.04 has no 3.9 build).
 
-- **macOS and Linux:** supported. The first run on 6 Dec 2026 passed on macOS with both Pythons and on Linux with 3.13.
-- **Windows: not yet supported.** In that first run, all but 4 unit tests passed on Windows. The 4 were the uninstall guard not recognising a home folder named by `HOME` rather than `USERPROFILE`, the status line command's form, and a file permission check that does not apply to Windows. Version 0.3.2 fixes them, but no Windows run has confirmed that yet, and no one has used it on a real Windows machine. On Windows, setup writes `python -I "C:/.../meter.py" statusline`, which reads the same in Git Bash and in PowerShell. A Windows folder name holding `$` or a backtick would break it, so pick another folder for `CHAT_COST_METER_HOME`.
+- **macOS and Linux:** supported. Since 6 Dec 2026 every check passes on macOS with both Pythons and on Linux with 3.9 and 3.13, the clean install walk included.
+- **Windows: not yet supported.** The second run on 6 Dec 2026 passed 136 of the 143 unit tests on Windows with both Pythons. 6 were skipped because they cannot run there, and 1 failed because the test looked for backslashes where setup writes forward slashes. That test is fixed, but no Windows run has confirmed the fix yet. The clean install walk has not yet run on Windows, so no run has yet confirmed that setup, the status line command in Git Bash and PowerShell, and uninstall work there end to end. No one has used the meter on a real Windows machine. On Windows, setup writes `python -I "C:/.../meter.py" statusline`, which reads the same in Git Bash and in PowerShell. A Windows folder name holding `$` or a backtick would break it, so pick another folder for `CHAT_COST_METER_HOME`.
 
 ## What it does not do
 
