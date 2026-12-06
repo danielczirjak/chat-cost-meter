@@ -79,7 +79,7 @@ Further down, a **Loops** section lists, week by week, the stretches where the a
 
 ## Install
 
-You need Claude Code and Python 3.9 or later (`python3`, or `python` on Windows). It uses the Python standard library only.
+You need Claude Code and Python 3.9 or later (`python3`; on Windows, see below). It uses the Python standard library only. The Python 3.9 that macOS ships at `/usr/bin/python3` runs the full test suite.
 
 In your terminal:
 
@@ -180,7 +180,7 @@ For a general usage dashboard, [ccusage](https://github.com/ryoppippi/ccusage) i
 
 On 5 and 6 Dec 2026, on macOS, with Claude Code 2.1.331, Python 3.15 and Python 3.9:
 
-- 139 unit tests (`python3 -I -m unittest discover -s tests`), all passing on both Python versions, on invented logs only. They cover:
+- 143 unit tests (`python3 -I -m unittest discover -s tests`), all passing on both Python versions, on invented logs only. They cover:
   - the cost of each token kind, the 1 hour and 5 minute cache split, Haiku's long prompt price, fast mode and unknown models
   - streamed replies logged twice, history copied into another file, advisor requests, helper agents, broken lines, and lines with missing, empty or wrongly typed fields
   - cold rereads and their causes, the handover saving, and the suggestions picked from the cause mix
@@ -188,7 +188,7 @@ On 5 and 6 Dec 2026, on macOS, with Claude Code 2.1.331, Python 3.15 and Python 
   - the status line: its warnings, its cache, a log that shrinks, a first read of a large log that is cancelled half way and resumed, and a refresh under a second
   - a price table you extend with one row, a broken price file, an old price table, and models with no price, also in a helper agent
   - `--redact` output with no folder of yours in it, the price notes included
-  - Windows style folder paths, folder names Claude Code shortens, time zones, time stamps with offsets and a clock that runs ahead
+  - Windows style folder paths, the status line command on each platform (Git Bash and PowerShell on Windows), a home folder named by `HOME` or `USERPROFILE`, folder names Claude Code shortens, time zones, time stamps with offsets and a clock that runs ahead
   - setup against a temporary settings file, running setup again after an update, and the handover when no log is found
   - the loop finder: each kind of loop, and ordinary work that must not count (four errors, several calls in one reply, the same call with other work between, polling a job, status and health checks with no wait word, waiting on CI, edits you rejected, the same edit rejected again and again, read first reminders, a test, edit, test cycle, also with the change made by a shell command, and an error that changes every time), a reply of yours ending a stretch, helper agents, resumed chats and `--days`
   - 120 files of randomly broken log lines, none of which may stop the report, the status line or the handover
@@ -203,7 +203,10 @@ On 5 and 6 Dec 2026, on macOS, with Claude Code 2.1.331, Python 3.15 and Python 
 - Live: Claude Code with a status line refreshed every second on that 776 MB chat stopped the first two runs part way, and the third finished in half a second from where they had saved.
 - On that Mac, the report agreed with Claude Code's own recorded session cost within 5% on about three quarters of the chats where Claude Code keeps one. Most of the rest are resumed chats, where Claude Code counts only the part since the last resume.
 
-Not yet tested: Linux and Windows on a real machine. A test workflow for both (and macOS) is in `.github/workflows/test.yml`. On Windows the skills tell the model to use `python` when `python3` is missing, and the status line set up by `setup` uses `python`.
+On GitHub Actions (`.github/workflows/test.yml`), every push runs the unit tests and a clean install walk (setup, the report, the status line command exactly as setup wrote it, uninstall) on Linux, macOS and Windows, with Python 3.9 and 3.13 (Python 3.9 on Linux runs on Ubuntu 24.04, because Ubuntu 26.04 has no 3.9 build).
+
+- **macOS and Linux:** supported. The first run on 6 Dec 2026 passed on macOS with both Pythons and on Linux with 3.13.
+- **Windows: not yet supported.** In that first run, all but 4 unit tests passed on Windows. The 4 were the uninstall guard not recognising a home folder named by `HOME` rather than `USERPROFILE`, the status line command's form, and a file permission check that does not apply to Windows. Version 0.3.2 fixes them, but no Windows run has confirmed that yet, and no one has used it on a real Windows machine. On Windows, setup writes `python -I "C:/.../meter.py" statusline`, which reads the same in Git Bash and in PowerShell. A Windows folder name holding `$` or a backtick would break it, so pick another folder for `CHAT_COST_METER_HOME`.
 
 ## What it does not do
 
