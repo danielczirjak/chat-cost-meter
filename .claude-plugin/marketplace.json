@@ -1,0 +1,12 @@
+{
+  "name": "chat-cost-meter",
+  "owner": {"name": "Daniel Czirjak"},
+  "description": "Chat Cost Meter: why did my Claude Code usage drain?",
+  "plugins": [
+    {
+      "name": "chat-cost-meter",
+      "source": "./",
+      "description": "Chat size and estimated cost in the status line, cold cache warnings, a handover brief, and a local usage report."
+    }
+  ]
+}

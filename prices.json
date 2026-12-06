@@ -1,0 +1,44 @@
+{
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+  "read": "2026-12-06",
+  "unit": "US dollars per million tokens",
+  "columns": ["input", "output", "cache write 5 minutes", "cache write 1 hour", "cache read"],
+  "models": {
+    "fable-5-2": [8, 40, 10, 16, 0.2],
+    "fable-5-1": [10, 50, 12.5, 20, 0.25],
+    "fable-5": [10, 50, 12.5, 20, 1],
+    "opus-5-5": [4, 20, 5, 8, 0.2],
+    "opus-5": [5, 25, 6.25, 10, 0.5],
+    "opus-4-8": [5, 25, 6.25, 10, 0.5],
+    "opus-4-7": [5, 25, 6.25, 10, 0.5],
+    "opus-4-6": [5, 25, 6.25, 10, 0.5],
+    "opus-4-5": [5, 25, 6.25, 10, 0.5],
+    "opus-4-1": [15, 75, 18.75, 30, 1.5],
+    "opus-4": [15, 75, 18.75, 30, 1.5],
+    "sonnet-5-5": [2, 10, 2.5, 4, 0.1],
+    "sonnet-5": [2, 10, 2.5, 4, 0.2],
+    "sonnet-4-6": [3, 15, 3.75, 6, 0.3],
+    "sonnet-4-5": [3, 15, 3.75, 6, 0.3],
+    "sonnet-4": [3, 15, 3.75, 6, 0.3],
+    "haiku-5-5": [0.1, 0.5, 0.125, 0.2, 0.01],
+    "haiku-5-5-long": [0.5, 2.5, 0.625, 1, 0.05],
+    "haiku-4-5": [1, 5, 1.25, 2, 0.1]
+  },
+  "aliases": {
+    "mythos-5-2": "fable-5-2",
+    "mythos-5-1": "fable-5-1",
+    "mythos-5": "fable-5"
+  },
+  "long_prompt": {
+    "haiku-5-5": {
+      "over_tokens": 100000,
+      "use": "haiku-5-5-long"
+    }
+  },
+  "fast": {
+    "fable-5-2": [16, 80],
+    "opus-5-5": [8, 40],
+    "opus-5": [10, 50]
+  },
+  "notes": ["Cache writes kept 5 minutes cost 1.25x input; kept 1 hour cost 2x input. Cache reads are 0.1x input on most models, 0.025x on Fable 5.1 and 5.2, 0.05x on Opus 5.5 and Sonnet 5.5 (already in the table).", "Fast mode (Fable 5.2, Mythos 5.2, Opus 5.5, Opus 5 as of 6 Dec 2026): input and output from the fast table; cache prices scale by the same factor as input, as the page says caching multipliers apply on top. A model with no fast row is priced at its standard rate and the report says so.", "Not modelled: the 1.1x US only data residency surcharge and billed server side web search.", "A model missing here is reported as not priced. Add a row to price it."]
+}

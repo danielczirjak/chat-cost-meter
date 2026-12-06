@@ -1,0 +1,15 @@
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Reports and test output, if a run writes them here
+report.html
+*.report.json
+stdin.json
+line.txt
+
+# Editors and the system
+.DS_Store
+.vscode/
+.idea/
+.venv/

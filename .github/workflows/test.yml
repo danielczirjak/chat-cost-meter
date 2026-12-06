@@ -1,0 +1,30 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.9", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests
+        run: python -I -m unittest discover -s tests -v
+      - name: Status line from a clean install
+        shell: bash
+        run: |
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/claude" CHAT_COST_METER_HOME="$RUNNER_TEMP/state"
+          python -I tests/make_fixtures.py
+          mkdir -p "$CLAUDE_CONFIG_DIR" && cp -r tests/fixtures/projects "$CLAUDE_CONFIG_DIR/projects"
+          python -I scripts/meter.py setup --apply
+          python -I scripts/meter.py report --summary
+          python -I -c "import json,os; print(json.dumps({'transcript_path': os.path.join(os.environ['CLAUDE_CONFIG_DIR'], 'projects', '-home-sample-webshop', 'aaaa-1111.jsonl'), 'model': {'id': 'claude-opus-5-5'}}))" > stdin.json
+          python -I "$CHAT_COST_METER_HOME/meter.py" statusline < stdin.json | tee line.txt
+          grep -q "tokens" line.txt
