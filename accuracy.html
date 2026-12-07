@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat Cost Meter: accuracy and privacy</title>
+<meta name="description" content="How Chat Cost Meter works out its figures, how far to trust them, and exactly what it reads, writes and never sends.">
+<meta name="color-scheme" content="light dark">
+<style>
+:root{
+  --paper:#F2F4F7; --paper-2:#E6EAF0; --ink:#121B2E; --ink-2:#3E4A5E; --rule:#C9D0DB;
+  --accent:#A9431E; --term:#101A30; --term-ink:#D9E0EC; --term-dim:#9AA7BE; --term-rule:#2A3A5C; --focus:#A9431E;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{--paper:#0D1424; --paper-2:#141D31; --ink:#E4E9F2; --ink-2:#AEB8CA; --rule:#2A3652; --accent:#F0A27A; --term:#16213B; --term-rule:#33456B; --focus:#F6C3A6}
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1.0625rem/1.65 var(--sans)}
+a{color:var(--accent);text-underline-offset:.18em}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}
+.wrap{max-width:760px;margin:0 auto;padding:0 18px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:20px 0;flex-wrap:wrap}
+.top a{text-decoration:none}
+.mark{font-weight:700;color:var(--ink)}
+h1{font-size:clamp(1.9rem,4vw,2.6rem);line-height:1.1;letter-spacing:-.025em;margin:24px 0 14px}
+h2{font-size:1.35rem;letter-spacing:-.01em;margin:44px 0 10px;padding-top:20px;border-top:1px solid var(--rule)}
+p,li{color:var(--ink-2)}
+p b,li b{color:var(--ink)}
+.lede{font-size:1.12rem}
+code{font-family:var(--mono);font-size:.9em;background:var(--paper-2);padding:.08em .35em;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--term);color:var(--term-ink);border:1px solid var(--term-rule);border-radius:10px;padding:14px 16px;font:400 .88rem/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+pre .dim{color:var(--term-dim)}
+table{border-collapse:collapse;width:100%;font-size:.95rem;margin:10px 0}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-size:.85rem;color:var(--ink-2)}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.box{border-left:3px solid var(--accent);padding:4px 0 4px 14px;margin:18px 0}
+footer{border-top:1px solid var(--rule);margin-top:56px;padding:28px 0 48px;font-size:.92rem;color:var(--ink-2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="mark" href="index.html">Chat Cost Meter</a>
+    <a href="index.html">Back to the overview</a>
+  </header>
+
+  <main>
+    <h1>Accuracy and privacy</h1>
+    <p class="lede">What the meter's numbers are, how far to trust them, and exactly what it reads, writes and never sends. Everything here can be checked in the source, which is one Python file.</p>
+
+    <div class="box">
+      <p><b>In one paragraph.</b> The dollar figures are estimates: the tokens in your local Claude Code logs times Anthropic's API list prices. On a plan you are not billed per token, so they rank where your usage went; they are not a bill. The meter makes no network calls. When you run its report or handover inside a chat, their output becomes part of that chat, like anything else you show the model.</p>
+    </div>
+
+    <h2 id="numbers">How a figure is worked out</h2>
+    <p>Claude Code writes a log line for every request to <code>~/.claude/projects/</code>. Each line records four kinds of tokens. The meter multiplies each kind by the list price for the model the line names, and adds them up.</p>
+    <table>
+      <thead><tr><th>Token kind</th><th class="n">Opus 5.5, $ per million</th></tr></thead>
+      <tbody>
+        <tr><td>Fresh input</td><td class="n">4.00</td></tr>
+        <tr><td>Output</td><td class="n">20.00</td></tr>
+        <tr><td>Cache write, kept 5 minutes</td><td class="n">5.00</td></tr>
+        <tr><td>Cache write, kept 1 hour</td><td class="n">8.00</td></tr>
+        <tr><td>Cache read</td><td class="n">0.20</td></tr>
+      </tbody>
+    </table>
+    <p>The full table for every model is in <code>prices.json</code>, copied from Anthropic's <a href="https://platform.claude.com/docs/en/about-claude/pricing">pricing page</a> and checked again on 6 Dec 2026, fast mode rows included. A fast mode request on a model with no fast row is priced at the standard rate, which is too low, and the report says so. Every report says which price date it uses, and flags a table more than 120 days old. When a price changes or a new model comes out, put just the rows that changed in <code>~/.claude/chat-cost-meter/prices.json</code>; they are laid over the shipped table, and setup and updates never overwrite that file. If your file has a mistake, the meter keeps using the shipped prices and says so. A model missing from the table is never guessed and never counted as zero in silence: the report lists its requests and tokens and says they are left out of every dollar figure.</p>
+    <p>Details that keep the count honest:</p>
+    <ul>
+      <li><b>Counted once.</b> A reply streamed over several log lines, or history copied into a new file when you resume a chat, is counted once.</li>
+      <li><b>Helper agents</b> (subagents) count toward the chat that started them.</li>
+      <li><b>The advisor</b> is priced on its own model.</li>
+      <li><b>Chat size</b> is the size of the latest request: fresh input plus cache read plus cache write.</li>
+      <li><b>How far back:</b> Claude Code deletes chat logs after 30 days unless you change <code>cleanupPeriodDays</code> in its settings, so the report usually covers about a month.</li>
+    </ul>
+
+    <h2 id="cloud">Bedrock, Vertex and gateways</h2>
+    <ul>
+      <li><b>Priced:</b> Bedrock model names (with <code>us.</code>, <code>eu.</code>, <code>apac.</code>, <code>global.</code> and similar prefixes and a <code>-v1:0</code> suffix) and Vertex names (with <code>@date</code>) are matched to the same model and priced at Anthropic's API list prices. That is an API equivalent, not your cloud bill: whatever your cloud provider charges on top or below, regional premiums included, is not modelled.</li>
+      <li><b>Not priced:</b> a model name the table does not recognise, for example a gateway's own alias or a name with a path in front. It is never guessed and never counted as zero in silence: the report lists its requests and tokens and says they are left out of every dollar figure, and the status line says "no price for" that model. To price it, add a row under that exact name to your own <code>~/.claude/chat-cost-meter/prices.json</code>.</li>
+      <li>Token counts come from Claude Code's own log, whichever provider served the request, so sizes, cold rereads and loops are counted the same way.</li>
+    </ul>
+
+    <h2 id="cold">What counts as a cold reread</h2>
+    <p>A request that wrote more than 50,000 tokens to the cache, more than half the chat, and was not the chat's first request. Its cost is that cache write only, the part the break caused. Its cause is "model switched" if the model changed, or "break longer than the cache lifetime" if the gap since the previous request was longer than the cache lasts. The meter reads the lifetime from the log, which records one hour and five minute writes apart. A gap of 5 minutes or more that is shorter than that lifetime is listed as "break of 5 minutes or more" (the cache may have been the five minute kind after all). Anything else is listed as "no break or switch seen", which is often compaction.</p>
+    <p>The status line warns that the cache has gone cold only when caching is in use for that chat: Claude Code says so in its own fields, or the log shows the last request read or wrote the cache.</p>
+
+    <h2 id="loops">What counts as a loop (experimental)</h2>
+    <p>A stretch between two of your own turns where the agent repeated itself, in separate replies: the same error five or more times from the same tool, word for word; the same failing call four or more times in a row with the same error; or the same change (an edit or file write with the same input) in five replies in a row. Several calls fired at once in one reply never count, a reply of yours ends the stretch, and a call repeated with no error, such as checking a job or a status, counts as looking again. Between two failures, any command other than reading or searching files, or a changed error, starts the count again, so a test, change, test cycle is left out whether the change is an edit or a shell command. A call you rejected, or one refused until a file is read first, never counts. Each stretch gives at most one loop.</p>
+    <p>A loop is priced as the replies that made the repeated calls and nothing else in the stretch, so the figure is a floor. The thresholds were set on one heavy user's logs, where the current rules find no loops in 54 days, and are tuned to avoid false alarms. The finder is labelled experimental: it may miss real loops, and on a history unlike that one it may still flag work these rules did not foresee, so read a loop before you act on it. The thresholds are constants near the top of the loop section in <code>scripts/meter.py</code>, and <code>report --json</code> prints them. Long runs, 300 or more tool calls with no turn from you, are listed apart and priced as the whole run; they are not loops, only worth a look.</p>
+
+    <h2 id="saving">The handover saving, and why it may run high</h2>
+    <p>The report estimates what handing over would have saved. It assumes the same work goes on, but from the request after the warning it runs in a fresh chat that starts at the old chat's first size plus a 5,000 token brief. Only cache reads and writes shrink; output stays the same. The fresh chat pays to write its start to the cache.</p>
+    <p>The report calls the saving modest when it is under 15% of the total. From 15% up it calls it an upper estimate.</p>
+    <p>It cannot count the extra back and forth a fresh chat may need to catch up, so the real saving may be lower. Every place the figure appears calls it rough. On one heavy user's real logs it came to roughly 5 to 8 percent. The tool's value is knowing where usage goes, not a large saving.</p>
+
+    <h2 id="trust">How far to trust it</h2>
+    <ul>
+      <li><b>Checked against Claude Code's own figure.</b> On one Mac with about 1,600 log files, the report agreed with the session cost Claude Code records within 5% on about three quarters of the chats where Claude Code keeps one. Most of the rest are resumed chats, where Claude Code counts only the part since the last resume. One machine is a hint, not proof.</li>
+      <li><b>Not modelled:</b> the 1.1x US only data residency surcharge, server side web search fees, and how a plan weighs each token kind (Anthropic does not publish that).</li>
+      <li><b>The log format is not a public interface.</b> If Claude Code changes it, lines the meter does not understand are skipped, and figures may drop until it is updated.</li>
+      <li><b>It does not know your plan's limits</b> or how much is left. <code>/usage</code> in Claude Code does that.</li>
+      <li><b>Tested on macOS only</b> so far, with 155 unit tests on invented logs, all passing on Python 3.15 and 3.9, including 120 files of randomly broken log lines. Since 6 Dec 2026 the tests and a clean install walk also pass on GitHub's Linux and Windows test machines, but no one has used the meter on a real Linux or Windows computer yet.</li>
+    </ul>
+
+    <h2 id="privacy">What it reads and writes</h2>
+    <ul>
+      <li><b>Reads:</b> the chat logs in <code>~/.claude/projects/</code> (or <code>$CLAUDE_CONFIG_DIR/projects/</code>), and the status line input that Claude Code passes to it.</li>
+      <li><b>Writes,</b> inside <code>~/.claude/chat-cost-meter/</code>: the meter's own copy, a small cache per chat so the status line stays fast, your handover briefs, the HTML report, and a note of what setup changed. Briefs never go into your project folder.</li>
+      <li><b>Settings:</b> only with <code>setup --apply</code>, which the setup skill runs after you say yes. It edits <code>~/.claude/settings.json</code> after saving a backup beside it as <code>settings.json.bak-chat-cost-meter</code> (an earlier backup is never overwritten), and keeps every other setting, in the layout it had; numbers come back with the same value, though 1.10 is written 1.1. Uninstall gives the file back byte for byte when you have changed nothing else in it since. If you already have a status line of your own, it stops; only with <code>--force</code> does it replace it, noting the old one so uninstall can put it back. A line that runs the meter together with something else counts as your own. A read only settings.json is never changed. Nothing else is written anywhere.</li>
+    </ul>
+
+    <h2 id="network">No network calls: check it yourself</h2>
+    <p>The whole meter is <code>scripts/meter.py</code>, with the Python standard library only. Its imports are <code>calendar</code>, <code>hashlib</code>, <code>html</code>, <code>json</code>, <code>os</code>, <code>re</code>, <code>shutil</code>, <code>sys</code> and <code>time</code>. None of them opens a connection, and it starts no other program. From the repository folder:</p>
+<pre>grep -nE "^\s*(import|from) " scripts/meter.py
+<span class="dim"># the nine standard library modules above, nothing else</span>
+grep -nE "urllib|http\.client|socket|subprocess|os\.system|popen" scripts/meter.py
+<span class="dim"># prints nothing</span></pre>
+    <p>Prices come from the file in the repository, not from the internet. There is no account, no tracking and no update check. The page itself loads nothing from anywhere else and sets no cookie or storage; its host, GitHub Pages, keeps visitors' IP addresses in its own logs.</p>
+
+    <h2 id="model">What the model sees</h2>
+    <p>The meter sends nothing, but Claude Code does send your chat to the model, as always. So when you run <code>/chat-cost-meter:report</code> or <code>/chat-cost-meter:handover</code> inside a chat, their text output becomes part of that conversation:</p>
+    <ul>
+      <li>Key-like text in a chat name or in a request the handover quotes (a pasted key, a secret with slashes, a PEM key, a password after the word "password", a password after <code>docker login -p</code>, <code>sshpass -p</code> or <code>mysql -p</code>, user:password after <code>curl -u</code>, quoted keys such as <code>"api_key"</code>, a passphrase of several words, or a long string that reads like a random key) is shown as "[hidden]" in the report, the HTML page, the JSON and the handover. Terminal control characters in titles and requests are removed. Ordinary long names and paths stay readable. The mask is not complete.</li>
+      <li>The report shows chat titles and folder names. Add <code>--redact</code> (titles become "Chat 1", folders "Project A"), or run <code>python3 scripts/meter.py report</code> in your own terminal to keep them out of the chat.</li>
+      <li>The handover facts include your recent requests, file paths and last shell commands. Obvious secrets in requests and commands (the same kinds as above, plus passwords in URLs) are masked, but the mask is not complete. Read a brief before you rely on it or share it.</li>
+    </ul>
+
+    <h2 id="remove">Removing it</h2>
+    <p>If you turned on the status line, run the meter's own uninstall first. If you set it up with version 0.2.0 or earlier, run <code>/chat-cost-meter:setup</code> once before, so the copy you run is the current one. Without <code>--apply</code> it only lists what it would do. Real output from a sample setup:</p>
+<pre>python3 ~/.claude/chat-cost-meter/meter.py uninstall
+<span class="dim">Uninstall would:
+  - remove the meter's status line from ~/.claude/settings.json
+  - delete the settings backup ~/.claude/settings.json.bak-chat-cost-meter
+  - delete 3 files the meter made in ~/.claude/chat-cost-meter
+Run it again with --apply to do this.</span>
+python3 ~/.claude/chat-cost-meter/meter.py uninstall --apply</pre>
+    <p>It undoes what setup did and nothing more:</p>
+    <ul>
+      <li>It takes out the status line setup added. If setup replaced one of yours with <code>--force</code>, it puts yours back. If setup created <code>settings.json</code> and nothing else is in it, it deletes the file. A status line that is not the meter's is never touched, and every other setting stays.</li>
+      <li>It deletes the settings backups setup made, by the list setup kept, so a file of yours with a similar name stays. A backup from an older version that holds an earlier status line of yours is kept and named.</li>
+      <li>In <code>~/.claude/chat-cost-meter/</code> it deletes only files the meter made, recognised by name and content: its copy, <code>prices.default.json</code>, the cache, the HTML report, the setup note and the handover briefs (the dry run counts them first). Your own <code>prices.json</code> and <code>config.json</code> stay unless you add <code>--remove-my-files</code>. The folder goes only once it is empty, and only if setup made it or it is the default <code>chat-cost-meter</code> folder; a folder of your own stays.</li>
+      <li>It refuses to run at all if the meter's folder has been pointed at a home folder, Claude Code's own config folder or a filesystem root, and then says that the status line is still in <code>settings.json</code>.</li>
+    </ul>
+    <p>Then remove the plugin and its marketplace:</p>
+<pre>claude plugin uninstall chat-cost-meter@<span data-mkt>chat-cost-meter</span>
+claude plugin marketplace remove <span data-mkt>chat-cost-meter</span></pre>
+    <p>What is left after that: Claude Code's own cached copy of the plugin, which it clears later (<code>rm -rf ~/.claude/plugins/cache/chat-cost-meter</code> removes it at once), and Claude Code's own note in <code>~/.claude.json</code> that the plugin was removed. If you never ran setup, the two plugin commands are all there is; <code>~/.claude/chat-cost-meter/</code> exists only if you ran the report or a handover.</p>
+  </main>
+
+  <footer>
+    <p>An independent project. Not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic. MIT licence.</p>
+  </footer>
+</div>
+<script>
+/* Keep these the same as in index.html. */
+const MARKETPLACE = "chat-cost-meter";
+document.querySelectorAll("[data-mkt]").forEach(function(el){ el.textContent = MARKETPLACE; });
+</script>
+</body>
+</html>

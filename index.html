@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat Cost Meter: see where your Claude Code usage goes</title>
+<meta name="description" content="A free, open source Claude Code plugin. It reads the logs already on your computer and shows which chats your usage went into, what cold rereads cost, and when a chat has grown big. No network calls.">
+<meta name="color-scheme" content="light dark">
+<style>
+:root{
+  --paper:#F2F4F7; --paper-2:#E6EAF0; --ink:#121B2E; --ink-2:#3E4A5E; --rule:#C9D0DB;
+  --accent:#A9431E; --accent-ink:#FFFFFF;
+  --term:#101A30; --term-2:#18243F; --term-ink:#D9E0EC; --term-dim:#9AA7BE; --term-rule:#2A3A5C;
+  --warn:#F4D35E; --stop:#FF9C9C; --ok:#7BD9A6; --focus:#A9431E;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --paper:#0D1424; --paper-2:#141D31; --ink:#E4E9F2; --ink-2:#AEB8CA; --rule:#2A3652;
+    --accent:#F0A27A; --accent-ink:#0D1424; --term:#16213B; --term-2:#1D2A48; --term-rule:#33456B; --focus:#F6C3A6;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1.0625rem/1.6 var(--sans)}
+a{color:var(--accent);text-underline-offset:.18em}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}
+code,pre{font-family:var(--mono);font-size:.92em}
+p code, li code{background:var(--paper-2);padding:.08em .35em;border-radius:4px;overflow-wrap:anywhere}
+.skip{position:absolute;left:-999px;top:0;background:var(--ink);color:var(--paper);padding:.5rem 1rem;z-index:5}
+.skip:focus{left:1rem;top:1rem}
+.wrap{max-width:1120px;margin:0 auto;padding:0 16px}
+@media (min-width:720px){.wrap{padding:0 32px}}
+
+.top{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:20px 0}
+.mark{display:flex;align-items:center;gap:.6rem;font-weight:700;letter-spacing:-.01em;color:var(--ink);text-decoration:none}
+.mark svg{flex:none}
+.top nav{display:flex;gap:18px;flex-wrap:wrap;justify-content:flex-end}
+.top nav a{color:var(--ink-2);text-decoration:none;font-size:.95rem}
+.top nav a:hover{color:var(--ink);text-decoration:underline}
+
+.hero{display:grid;gap:32px;padding:24px 0 64px;align-items:start}
+@media (min-width:980px){.hero{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:56px;padding:40px 0 88px}}
+h1{font-size:clamp(2rem,4.4vw,3.1rem);line-height:1.06;letter-spacing:-.03em;font-weight:800;margin:0 0 20px;max-width:16ch}
+.lede{font-size:1.15rem;color:var(--ink-2);max-width:42ch;margin:0 0 22px}
+.facts{list-style:none;padding:0;margin:0 0 26px;display:flex;flex-wrap:wrap;gap:8px}
+.facts li{font-size:.9rem;font-weight:600;border:1px solid var(--rule);background:var(--paper-2);border-radius:999px;padding:.3rem .75rem}
+.honest{border-left:3px solid var(--accent);padding:2px 0 2px 14px;margin:0 0 28px;max-width:44ch;color:var(--ink-2);font-size:1rem}
+.honest b{color:var(--ink)}
+.hero-actions{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:.6rem 1.1rem;border-radius:8px;font:600 1rem/1.2 var(--sans);text-decoration:none;border:2px solid var(--accent)}
+.btn-solid{background:var(--accent);color:var(--accent-ink)}
+.btn-line{background:transparent;color:var(--accent)}
+
+/* Terminal panels */
+.term{background:var(--term);color:var(--term-ink);border-radius:14px;border:1px solid var(--term-rule);overflow:hidden;font:400 .88rem/1.6 var(--mono);margin:0}
+.term-bar{display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--term-2);border-bottom:1px solid var(--term-rule);font:400 .85rem/1.3 var(--sans);color:var(--term-dim)}
+.dots{display:flex;gap:6px}
+.dots i{width:10px;height:10px;border-radius:50%;background:var(--term-rule);display:block}
+.term pre{margin:0;padding:14px 16px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+@media (max-width:520px){.term{font-size:.76rem}.term pre{padding:12px}.sl > div{padding:10px 12px}.top nav{gap:4px 14px;font-size:.88rem}.mark{white-space:nowrap}}
+.term-foot{padding:10px 16px 14px;border-top:1px solid var(--term-rule);font:400 .85rem/1.5 var(--sans);color:var(--term-dim)}
+.dim{color:var(--term-dim)}
+.w{color:var(--warn)}
+.s{color:var(--stop)}
+.k{color:var(--ok)}
+.b{font-weight:700;color:#fff}
+.sl{display:grid;gap:0}
+.sl > div{padding:12px 16px}
+.sl > div + div{border-top:1px dashed var(--term-rule)}
+.sl .when{display:block;font:600 .78rem/1.6 var(--sans);color:var(--term-dim);margin-bottom:2px}
+.sl code{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+
+section{padding:60px 0;border-top:1px solid var(--rule)}
+h2{font-size:clamp(1.5rem,3vw,2rem);line-height:1.15;letter-spacing:-.02em;margin:0 0 12px;font-weight:750}
+h3{font-size:1.1rem;margin:0 0 8px;letter-spacing:-.005em}
+.intro{color:var(--ink-2);max-width:64ch;margin:0 0 28px}
+.split{display:grid;gap:28px}
+@media (min-width:860px){.split{grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:56px}}
+.split > header .intro{margin-bottom:0}
+.part{display:grid;gap:14px;margin:0 0 44px}
+.part:last-child{margin-bottom:0}
+.part > p{margin:0;color:var(--ink-2);max-width:64ch}
+
+/* Drawn copy of the HTML report's first screen */
+.rep{background:#F7F5F0;color:#1D1B18;border:1px solid var(--rule);border-radius:14px;padding:20px;font:400 .95rem/1.5 var(--sans)}
+.rep h4{margin:0 0 2px;font-size:1.2rem}
+.rep .sub{color:#6B665D;font-size:.8rem}
+.rep .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:16px 0 18px}
+.rep .card{border:1px solid #E2DDD2;border-radius:10px;padding:12px}
+.rep .card b{display:block;font-size:1.6rem;line-height:1.1}
+.rep .card.hot b{color:#B4441F}
+.rep .card span{color:#6B665D;font-size:.8rem;display:block;margin-top:4px}
+.rep table{width:100%;border-collapse:collapse;font-size:.88rem}
+.rep td{padding:7px 4px;border-top:1px solid #E2DDD2;vertical-align:top}
+.rep .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rep .nm{font-weight:600}
+.rep .tag{font-size:.7rem;font-weight:600;color:#B4441F;border:1px solid #B4441F;border-radius:4px;padding:0 4px;margin-left:4px;white-space:nowrap}
+.rep .bar{height:5px;background:#E2DDD2;border-radius:3px;margin-top:5px;overflow:hidden}
+.rep .bar i{display:block;height:100%;background:#D9CBB4}
+
+.brief{background:var(--paper);border:1px solid var(--rule);border-radius:14px;padding:18px 20px;font-size:.95rem}
+.brief h4{margin:0 0 4px;font-size:1.05rem}
+.brief p{margin:6px 0}
+.brief .ex{color:var(--ink-2);font-size:.85rem;font-style:italic}
+.brief ul{margin:4px 0;padding-left:1.1rem}
+.cols{display:grid;gap:16px}
+@media (min-width:900px){.cols{grid-template-columns:1fr 1fr}}
+
+.cmd{position:relative;background:var(--term);color:var(--term-ink);border-radius:10px;border:1px solid var(--term-rule);padding:16px}
+.cmd pre{margin:0;padding-right:84px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 .92rem/1.75 var(--mono)}
+.prompt{user-select:none;color:var(--term-dim)}
+.cmd.nocopy pre{padding-right:0}
+#remove{margin:32px 0 8px}
+.copy{position:absolute;top:10px;right:10px;font:600 .85rem/1 var(--sans);background:var(--term-2);color:var(--term-ink);border:1px solid var(--term-rule);border-radius:6px;padding:.5rem .7rem;min-height:34px;min-width:66px;cursor:pointer}
+.copy[hidden]{display:none}
+.small{font-size:.97rem;color:var(--ink-2);max-width:64ch}
+ol.steps{margin:18px 0 0;padding-left:1.3rem;max-width:64ch}
+ol.steps li{margin:0 0 10px;color:var(--ink-2)}
+ol.steps b{color:var(--ink)}
+
+.diffs{list-style:none;margin:0;padding:0}
+.diffs li{padding:18px 0;border-bottom:1px solid var(--rule)}
+.diffs li:first-child{border-top:2px solid var(--ink)}
+.diffs p{margin:0;color:var(--ink-2)}
+
+.ledger{display:grid;gap:16px}
+@media (min-width:760px){.ledger{grid-template-columns:1fr 1fr}}
+.col{border:1px solid var(--rule);border-radius:10px;padding:20px}
+.col.not{background:var(--paper-2)}
+.col ul{margin:8px 0 0;padding-left:1.1rem}
+.col li{margin:6px 0}
+
+footer{border-top:1px solid var(--rule);padding:40px 0 56px;color:var(--ink-2);font-size:.95rem}
+footer p{margin:0 0 8px;max-width:70ch}
+.foot-links{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:16px}
+.foot-links a[hidden]{display:none}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+  <header class="top">
+    <a class="mark" href="#main" aria-label="Chat Cost Meter, top of page">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" focusable="false">
+        <path d="M4 20a10 10 0 0 1 20 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M14 20l6-7" stroke="#F4D35E" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="14" cy="20" r="2" fill="currentColor"/>
+      </svg>
+      Chat Cost Meter
+    </a>
+    <nav aria-label="Page">
+      <a href="accuracy.html">Accuracy and privacy</a>
+      <a data-repo-link href="https://github.com/danielczirjak/chat-cost-meter">Source</a>
+    </nav>
+  </header>
+</div>
+
+<main id="main">
+  <div class="wrap">
+    <div class="hero">
+      <div>
+        <h1>See where your Claude Code usage goes.</h1>
+        <p class="lede">A free plugin for Claude Code. It reads the logs Claude Code already keeps on your computer and ranks your chats by what they used. It also shows what each chat has grown to, right under the box where you type.</p>
+        <ul class="facts" aria-label="At a glance">
+          <li>Free and open source (MIT)</li>
+          <li>No network calls</li>
+          <li>Dollars are API price equivalents</li>
+        </ul>
+        <p class="honest"><b>Honest about the saving.</b> Knowing where usage goes is the point. Acting on it saves a modest share: on one heavy user's real logs, handing over each big chat at the warning would have saved roughly 5 to 8 percent.</p>
+        <div class="hero-actions">
+          <a class="btn btn-solid" href="#install">Install</a>
+          <a class="btn btn-line" href="#shows">See what it shows</a>
+        </div>
+      </div>
+
+      <figure class="term" aria-labelledby="hero-cap">
+        <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="hero-cap">The short summary, shown first by setup (invented sample week)</span></div>
+<pre>Your Claude Code usage over the last 7 days: about <span class="b">$99.13</span> across 39 chats at API list prices (an estimate, not a bill).
+  Costliest: $11.30 Checkout rewrite; $9.42 Billing webhooks and retries; $7.31 Move the blog to a static build.
+  Cold rereads: $7.80 (8%), mostly after breaks.
+<span class="w">  Try: Hand a chat over when the status line says it passed 200k tokens. That is where 14% of your usage went, but handing over saves far less than that: roughly $7.81 (8%), because the work still has to be done.</span>
+  Handing over at 200k tokens would have saved roughly $7.81 (8%): modest, and an estimate.
+  Prices read 2026-12-06.</pre>
+        <figcaption class="term-foot">Real output of the meter, run on a week of invented logs. Your own numbers will differ.</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <section id="words" aria-labelledby="words-h">
+    <div class="wrap split">
+      <header>
+        <h2 id="words-h">Why chats get expensive</h2>
+        <p class="intro">Three words, then the rest of the page makes sense.</p>
+      </header>
+      <ul class="diffs">
+        <li><h3>Token</h3><p>The unit Claude counts text in, about three quarters of a word. Every message you send makes Claude read the whole chat again, so a long chat costs more with every message.</p></li>
+        <li><h3>Cold reread</h3><p>Claude keeps a recent chat in a cache so that reading it again is cheap. The cache expires after a break (one hour on a plan, five minutes on the API) or when you switch model. The next message then writes the whole chat to the cache again, at full price.</p></li>
+        <li><h3>Status line</h3><p>One line of text that Claude Code can show under the box where you type. The meter puts the chat's size and its warnings there.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="shows" aria-labelledby="shows-h">
+    <div class="wrap">
+      <h2 id="shows-h">What it shows</h2>
+      <p class="intro">Three parts. Every example below is real output of the meter, run on invented logs (invented chats, invented folders, sample numbers), except the handover brief, which is an example of what the model writes. The HTML report is shown in part.</p>
+
+      <div class="part">
+        <h3>1. A report of where it went: <code>/chat-cost-meter:report</code></h3>
+        <p>Your costliest chats, what cold rereads cost and why they happened, an experimental count of loops where the agent repeated itself, and the one or two things that would help most, picked from your own numbers. The saving from handing over is shown as what it is: an estimate, called modest when it is under 15% of the total and an upper estimate when it is above. It prints text in the chat and writes one HTML page that opens offline. Run it first: it changes no settings.</p>
+        <figure class="term" aria-labelledby="rep-cap">
+          <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="rep-cap">The report's first screen (invented sample week)</span></div>
+<pre><span class="b">Where your Claude Code usage went: last 7 days, 39 chats, about $99.13 at API list prices.</span>
+(Estimates, not a bill: the tokens in your local logs times Anthropic&#x27;s API list prices. On a subscription you are not billed per token; these figures rank where your usage went.)
+
+<span class="b">Costliest chats (the top 5 were 42% of all)</span>
+  1. $11.30  Checkout rewrite  (webshop; peak 279k tokens, 2 cold rereads $3.09, helpers $0.53)
+  2. $9.42  Billing webhooks and retries  (api; peak 244k tokens, 2 cold rereads $2.63, helpers $0.44)
+  3. $7.31  Move the blog to a static build  (blog; peak 243k tokens, 1 cold reread $1.11, helpers $0.17)
+  4. $7.04  Coupons on the order page  (webshop; peak 255k tokens, helpers $0.27)
+  5. $6.73  Add rate limits to the API  (api; peak 244k tokens, 1 cold reread $0.97, helpers $0.38)
+
+Cold rereads: $7.80, 8% of all, 6 times.
+  (A big chat read in again in full because its cache had expired. The cause is read from the logs.)
+  $7.80: break longer than the cache lifetime, 6 times
+<span class="w">Loops (experimental): 1 time the agent repeated the same error or step, $0.25 (0%). See Loops below.</span>
+
+<span class="b">What to do</span>
+  1. Hand a chat over when the status line says it passed 200k tokens. That is where 14% of your usage went, but handing over saves far less than that: roughly $7.81 (8%), because the work still has to be done.
+  2. Do not come back to a big chat after a break of more than an hour: hand it over first (/chat-cost-meter:handover) or start fresh. Rereads after breaks cost $7.80 (8%).
+
+Handing each chat over when it first passed 200k tokens would have saved roughly $7.81 (8%). That is a modest, rough estimate: most of the cost is the work itself, which a fresh chat still does.
+
+Prices: Anthropic API list prices read 2026-12-06.</pre>
+        </figure>
+        <p>And the HTML page it writes (top part only):</p>
+        <div class="rep" role="img" aria-label="The HTML report: 99 dollars 13 in total; 42 percent of it from the 5 costliest chats; 7 dollars 80 on 6 cold rereads; 7 dollars 81 roughly saved by handing over. Below, the costliest chats.">
+          <h4>Where your Claude Code usage went</h4>
+          <div class="sub">Logs from 30 Nov 2026 to 07 Dec 2026, 48 files. Made on your computer; nothing was sent anywhere.</div>
+          <div class="cards">
+            <div class="card"><b>$99.13</b><span>estimated total at API list prices, 2,270 requests in 39 chats</span></div>
+            <div class="card hot"><b>42%</b><span>of it came from your 5 costliest chats</span></div>
+            <div class="card"><b>$7.80</b><span>went on 6 cold rereads: a whole chat read in again after its cache expired</span></div>
+            <div class="card"><b>$7.81</b><span>roughly saved, had each chat been handed over when it first passed 200k tokens. Modest, and an estimate.</span></div>
+          </div>
+          <table>
+            <tr><td><div class="nm">Checkout rewrite<span class="tag">past 200k</span></div><div class="sub">webshop, peak 279k tokens, last 02 Dec 2026, 2 cold rereads</div><div class="bar"><i style="width:100%"></i></div></td><td class="num">$11.30</td></tr>
+            <tr><td><div class="nm">Billing webhooks and retries<span class="tag">past 200k</span></div><div class="sub">api, peak 244k tokens, last 04 Dec 2026, 2 cold rereads</div><div class="bar"><i style="width:83%"></i></div></td><td class="num">$9.42</td></tr>
+            <tr><td><div class="nm">Move the blog to a static build<span class="tag">past 200k</span></div><div class="sub">blog, peak 243k tokens, last 03 Dec 2026, 1 cold reread</div><div class="bar"><i style="width:65%"></i></div></td><td class="num">$7.31</td></tr>
+          </table>
+        </div>
+        <p><b>Loops (experimental).</b> Further down, the report lists the stretches where the agent repeated itself between two of your turns: the same error five or more times, the same failing call four or more times in a row, or the same change (an edit or file write with the same input) made in five replies in a row. It is cautious on purpose: several calls in one reply never count, a reply of yours ends the stretch, and a call repeated with no error (checking a job, a health or status check) counts as looking again. Between two failures, any other command or a changed error starts the count again; only reading or searching files does not. On one heavy user's 54 days of logs the current rules find no loops at all. They may still miss a real loop, or flag work these rules did not foresee, so read a loop before you act on it. It also lists long runs of 300 or more tool calls with no turn from you, which are not loops but worth a look.</p>
+        <figure class="term" aria-labelledby="loop-cap">
+          <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="loop-cap">The Loops section (invented sample week)</span></div>
+<pre><span class="b">Loops, experimental (the top 3 a week, latest 1 week)</span>
+  (A loop: the same error 5 or more times, the same failing call 4 or more times, or the same call 5 or more times in consecutive replies, all between two of your turns and from separate replies. Priced as the replies that made the repeated calls.)
+  Week of 30 Nov 2026
+    $0.25  Fri 10:46, Billing webhooks and retries  the same error: &quot;Error: connect ECONNREFUSED 127.0.0.1:5432&quot;: 6 times, 6 requests</pre>
+        </figure>
+        <p>Add <code>--redact</code> before you share it: titles become "Chat 1", folders become "Project A", and loops show their kind and count with what repeated hidden.</p>
+      </div>
+
+      <div class="part">
+        <h3>2. A status line under every chat</h3>
+        <p>The chat's size and its estimated cost so far. A warning when it passes 200k tokens (you can change the size). A warning with a price when the cache has gone cold, before you send the next message.</p>
+        <figure class="term" aria-labelledby="sl-cap">
+          <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="sl-cap">One chat, three moments (invented sample)</span></div>
+          <div class="sl">
+            <div><span class="when">Morning</span><code>chat 185k tokens | about $4.12 so far at API prices</code></div>
+            <div><span class="when">Before lunch</span><code>chat 255k tokens | about $7.04 so far at API prices | <span class="w">past 200k: hand over with /chat-cost-meter:handover</span></code></div>
+            <div><span class="when">Back from lunch, before typing</span><code>chat 255k tokens | about $7.04 so far at API prices | <span class="w">past 200k: hand over with /chat-cost-meter:handover</span> | <span class="s">idle 1h40m, cache gone cold: next message rereads 255k tokens (about $2.04)</span></code></div>
+          </div>
+          <figcaption class="term-foot">The $2.04 is 255k tokens at the Opus 5.5 list price for a one hour cache write, $8 per million.</figcaption>
+        </figure>
+      </div>
+
+      <div class="part">
+        <h3>3. A handover: <code>/chat-cost-meter:handover</code></h3>
+        <p>The meter reads facts from the chat's log: your latest requests, the task list, the files edited, the last commands. The model turns them into a brief of at most 300 words and saves it to a file. You carry on in a fresh chat that reads the brief instead of the whole history.</p>
+        <div class="cols">
+          <figure class="term" aria-labelledby="ho-cap">
+            <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="ho-cap">Facts the meter prints (shortened)</span></div>
+<pre><span class="b"># Handover facts (read from this chat's log)</span>
+- Folder: /home/sample/webshop
+- Chat: Coupons on the order page
+- Size now: 255k tokens; estimated cost so far $6.77 at API list prices (helper agents not included)
+
+<span class="b">## Task list at the last update</span>
+- [x] Rewrite the cart total with coupons
+- [x] Add tests for the coupon rules
+- [&gt;] Show the saving on the order page
+- [ ] Remove the old checkout code
+
+<span class="b">## Files written or edited (latest last)</span>
+- /home/sample/webshop/src/cart/total.js
+- /home/sample/webshop/src/cart/coupons.js
+- /home/sample/webshop/test/coupons.test.js
+- /home/sample/webshop/src/pages/order.jsx
+
+<span class="dim">Save the brief to:
+~/.claude/chat-cost-meter/handovers/...-coupons-on-the-order-page.md</span></pre>
+          </figure>
+          <div class="brief">
+            <h4>Handover: Coupons on the order page</h4>
+            <p class="ex">An example of the brief the model writes from those facts.</p>
+            <p><b>Goal:</b> coupons must change the cart total correctly, and the order page must show the saving.</p>
+            <p><b>Where it stands:</b> the cart total is rewritten and the coupon tests pass. The saving on the order page is half done.</p>
+            <p><b>Decisions:</b> orders already placed keep their old prices.</p>
+            <p><b>Files that matter:</b> <code>src/cart/total.js</code>, <code>src/cart/coupons.js</code>, <code>test/coupons.test.js</code>, <code>src/pages/order.jsx</code>.</p>
+            <p><b>Next steps:</b> finish the saving line, run <code>npm test -- coupons</code>, then remove the old checkout code.</p>
+            <p><b>Then, in a fresh chat:</b> <code>Continue from the handover brief at &lt;path&gt;. Read it first.</code></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" aria-labelledby="install-h">
+    <div class="wrap split">
+      <header>
+        <h2 id="install-h">Install</h2>
+        <p class="intro">You need Claude Code and Python 3.9 or later (<code>python3</code>, or <code>python</code> on Windows). It uses the Python standard library only.</p>
+      </header>
+      <div>
+        <div class="cmd">
+          <pre id="install-cmds"><span class="prompt" aria-hidden="true">$ </span>claude plugin marketplace add <span data-repo>danielczirjak/chat-cost-meter</span>
+<span class="prompt" aria-hidden="true">$ </span>claude plugin install chat-cost-meter@<span data-mkt>chat-cost-meter</span></pre>
+          <button class="copy" type="button" data-copy="install-cmds" hidden>Copy</button>
+        </div>
+        <p class="small">Or inside Claude Code: <code>/plugin marketplace add <span data-repo>danielczirjak/chat-cost-meter</span></code>, then <code>/plugin install chat-cost-meter@<span data-mkt>chat-cost-meter</span></code>. A plugin installed from the terminal loads the next time you start Claude Code; in a chat that is already open, type <code>/reload-plugins</code>.</p>
+        <ol class="steps">
+          <li><b>See your own numbers first.</b> In Claude Code, type <code>/chat-cost-meter:report</code>. It reads your logs and changes no settings. On a big history (several GB of logs) it takes about 20 seconds and says so before it starts.</li>
+          <li><b>Turn on the status line if it is worth it.</b> Type <code>/chat-cost-meter:setup</code>. A plugin cannot add a status line by itself, so setup copies the meter to <code>~/.claude/chat-cost-meter/</code> and shows you the one setting to add. It adds it only after your yes and keeps a backup of your settings beside them. If you already have a status line of your own, setup leaves it and stops; only with <code>--force</code> does it replace it, noting the old one so uninstall can put it back. A line that runs the meter together with something else counts as your own. A read only settings.json is never changed.</li>
+          <li><b>Hand over when the line says so.</b> Type <code>/chat-cost-meter:handover</code>, then start a fresh chat from the brief.</li>
+        </ol>
+        <h3 id="remove">To remove it</h3>
+        <p class="small">If you turned on the status line, run the meter's own uninstall first. If you set it up with version 0.2.0 or earlier, run <code>/chat-cost-meter:setup</code> once before, so you run the current, careful uninstall. Without <code>--apply</code> it only lists what it would do:</p>
+        <div class="cmd nocopy"><pre><span class="prompt" aria-hidden="true">$ </span>python3 ~/.claude/chat-cost-meter/meter.py uninstall
+<span class="dim">Uninstall would:
+  - remove the meter's status line from ~/.claude/settings.json
+  - delete the settings backup ~/.claude/settings.json.bak-chat-cost-meter
+  - delete 3 files the meter made in ~/.claude/chat-cost-meter
+Run it again with --apply to do this.</span>
+<span class="prompt" aria-hidden="true">$ </span>python3 ~/.claude/chat-cost-meter/meter.py uninstall --apply</pre></div>
+        <p class="small">That is real output, from a sample setup. It undoes what setup did and nothing more: it puts back a status line of yours that <code>--force</code> replaced, never touches one that is not the meter's, and in <code>~/.claude/chat-cost-meter/</code> deletes only files the meter made. Your own <code>prices.json</code> and <code>config.json</code> stay unless you add <code>--remove-my-files</code>; the folder goes once it is empty, unless it is a folder of your own. Every other setting in <code>settings.json</code> stays as it was. Then remove the plugin and its marketplace:</p>
+        <div class="cmd nocopy"><pre><span class="prompt" aria-hidden="true">$ </span>claude plugin uninstall chat-cost-meter@<span data-mkt>chat-cost-meter</span>
+<span class="prompt" aria-hidden="true">$ </span>claude plugin marketplace remove <span data-mkt>chat-cost-meter</span></pre></div>
+        <p class="small">What is left: Claude Code keeps its own cached copy of the plugin for a while and clears it later (<code>rm -rf ~/.claude/plugins/cache/chat-cost-meter</code> removes it at once), and notes in its own <code>~/.claude.json</code> that the plugin was removed. If you never ran setup, the two plugin commands are all there is; <code>~/.claude/chat-cost-meter/</code> exists only if you ran the report or a handover, and you can delete it.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="honest" aria-labelledby="honest-h">
+    <div class="wrap split">
+      <header>
+        <h2 id="honest-h">What the numbers are, and what stays on your computer</h2>
+        <p class="intro">The short version. The <a href="accuracy.html">accuracy and privacy note</a> has the detail.</p>
+      </header>
+      <ul class="diffs">
+        <li>
+          <h3>Dollars are API price equivalents, not a bill</h3>
+          <p>Claude Code logs the tokens of every request. The meter multiplies them by Anthropic's API list prices, from a <code>prices.json</code> you can edit. On a plan you are not billed per token, so read the dollars as a ranking of where your usage went.</p>
+        </li>
+        <li>
+          <h3>The saving is modest, and the estimate is rough</h3>
+          <p>The report estimates what handing over at the warning would have saved. It cannot count the extra back and forth a fresh chat may need, so it may run high. On one heavy user's real logs it came to roughly 5 to 8 percent.</p>
+        </li>
+        <li>
+          <h3>The meter makes no network calls</h3>
+          <p>It reads <code>~/.claude/projects/</code> and writes inside <code>~/.claude/chat-cost-meter/</code>. Only after your yes to setup does it also edit <code>~/.claude/settings.json</code>, saving a backup beside it. No account, no tracking. The script imports no network module; the <a href="accuracy.html#network">accuracy note</a> shows the one line check.</p>
+        </li>
+        <li>
+          <h3>What you show the model is part of the chat</h3>
+          <p>When you run the report or the handover inside Claude Code, their text output (chat titles, folder names, your recent requests) becomes part of that conversation, like anything else you show the model. To keep titles out, use <code>--redact</code>, or run the report in your own terminal.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="differs" aria-labelledby="differs-h">
+    <div class="wrap split">
+      <header>
+        <h2 id="differs-h">Does Claude Code not already do this?</h2>
+        <p class="intro">Partly. <code>/usage</code> shows your plan limits and a breakdown by skill, subagent, plugin and MCP server, with a prompt cache line. Claude Code also tells a status line whether the cache is warm. This builds on that.</p>
+      </header>
+      <ul class="diffs">
+        <li><h3>All your history, chat by chat</h3><p>The report covers every log on your computer, ranks chats by estimated cost, splits cold rereads by cause, and shows the share of usage in big chats.</p></li>
+        <li><h3>What drained it (experimental)</h3><p>Loops where the agent repeated the same error or step, and long runs of tool calls with no turn from you, listed week by week with what they cost.</p></li>
+        <li><h3>A price before the reread</h3><p>The status line puts a dollar figure on a cold reread before you send the message, and points to the handover.</p></li>
+        <li><h3>A handover, not a summary inside the chat</h3><p>Compaction keeps working in the same chat. The handover gives you a file you can read and a fresh chat that starts small.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="tested" aria-labelledby="tested-h">
+    <div class="wrap">
+      <h2 id="tested-h">What was tested, and what was not</h2>
+      <p class="intro">Tested from 5 to 7 Dec 2026 on macOS, with Claude Code 2.1.331, Python 3.15 and Python 3.9. A test is a hint, not proof: real use by others will find more.</p>
+      <div class="ledger">
+        <div class="col">
+          <h3>Passed</h3>
+          <ul>
+            <li>155 unit tests on invented logs, all passing on Python 3.15 and 3.9 (rerun 7 Dec 2026): every token kind and price rule, cloud model names, hiding of key-like text, copied and streamed requests, helper agents, 120 files of randomly broken log lines, cold rereads and their causes, the handover saving, the suggestions, the loop finder (and ordinary work that must not count), every status line warning, redaction, setup, uninstall, and a check that no file in the repository holds a placeholder or a home folder path.</li>
+            <li><code>claude plugin validate --strict</code>.</li>
+            <li>A clean machine walk through in a throwaway home folder: install from the marketplace, every command in the three skills as written, the status line, and the uninstall dry run and <code>--apply</code>, after which only Claude Code's own note of the removed plugin was left.</li>
+            <li>Live, with a one hour cache: one small message, then no input for an hour. One second after the cache expired, Claude Code reran the status line and it showed the cold warning with its price. The same was seen earlier with a five minute cache.</li>
+            <li>On one Mac with about 1,600 log files (about 9 GB): the report took about 20 seconds; the status line refreshed in 33 to 40 ms; and the report agreed with Claude Code's own recorded cost within 5% on about three quarters of the chats where Claude Code keeps one.</li>
+          </ul>
+        </div>
+        <div class="col not">
+          <h3>Not yet shown</h3>
+          <ul>
+            <li>On Linux and Windows the tests and a clean install walk pass on GitHub's test machines (6 Dec 2026), but no one has used the meter on a real Linux or Windows computer yet.</li>
+            <li>The one hour cache check was one tiny test message, not a break in a long working chat.</li>
+            <li>The log format is not a public interface. If Claude Code changes it, the meter skips lines it does not understand, so figures may drop until it is updated.</li>
+            <li>The loop finder is experimental. Its thresholds were set on one heavy user's logs, where the current rules find no loops in 54 days; on other histories it may miss loops or flag ordinary work.</li>
+            <li>It does not know your plan's limits or how much is left. <code>/usage</code> does that.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>An independent project. Not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
+    <p>Released under the MIT licence. Chat Cost Meter is a working name. Every number on this page is sample data from invented logs. The page itself loads nothing from anywhere else and sets no cookie or storage; its host, GitHub Pages, keeps visitors' IP addresses in its own logs.</p>
+    <div class="foot-links">
+      <a href="accuracy.html">Accuracy and privacy</a>
+      <a data-repo-link href="https://github.com/danielczirjak/chat-cost-meter">Source</a>
+      <a data-author href="https://github.com/danielczirjak">Made by Daniel Czirjak</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+/* Set these three before the page goes live (and the same MARKETPLACE in accuracy.html).
+   REPO: the GitHub path. MARKETPLACE: the name in .claude-plugin/marketplace.json
+   ("chat-cost-meter", since the plugin has its own repository). */
+const REPO = "danielczirjak/chat-cost-meter";
+const MARKETPLACE = "chat-cost-meter";
+const AUTHOR = { name: "Daniel Czirjak", url: "https://github.com/danielczirjak" };
+
+(function(){
+  document.querySelectorAll("[data-repo]").forEach(function(el){ el.textContent = REPO; });
+  document.querySelectorAll("[data-mkt]").forEach(function(el){ el.textContent = MARKETPLACE; });
+  document.querySelectorAll("[data-repo-link]").forEach(function(el){ el.href = "https://github.com/" + REPO; });
+  document.querySelectorAll("[data-author]").forEach(function(el){
+    if (!AUTHOR.name) return;
+    el.textContent = "Made by " + AUTHOR.name;
+    if (AUTHOR.url) el.href = AUTHOR.url; else el.removeAttribute("href");
+    el.hidden = false;
+  });
+  document.querySelectorAll(".copy").forEach(function(btn){
+    if (!navigator.clipboard || !window.isSecureContext) return;
+    btn.hidden = false;
+    btn.addEventListener("click", function(){
+      var pre = document.getElementById(btn.getAttribute("data-copy"));
+      var text = pre.textContent.split("\n").map(function(l){ return l.replace(/^\$ /, ""); }).join("\n");
+      navigator.clipboard.writeText(text).then(function(){
+        btn.textContent = "Copied";
+        setTimeout(function(){ btn.textContent = "Copy"; }, 1800);
+      }, function(){ btn.textContent = "Select and copy"; });
+    });
+  });
+})();
+</script>
+</body>
+</html>
