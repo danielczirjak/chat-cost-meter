@@ -1943,5 +1943,170 @@ class TestWindows(Sandbox):
                     os.environ[k] = v
 
 
+
+class TestAudit7Dec(Sandbox):
+    """Added 7 Dec 2026: fixes from the audit of 7 Dec (C1 to C11)."""
+
+    def cli(self, *a, **env):
+        e = dict(self.env())
+        e.update(env)
+        return subprocess.run([sys.executable, "-I", SCRIPT] + list(a), capture_output=True, text=True, env=e, timeout=60)
+
+    def settings(self):
+        return os.path.join(self.cfgdir, "settings.json")
+
+    def titled(self, title):
+        p = os.path.join(self.root, "-home-sample-webshop", "tttt-0001.jsonl")
+        shutil.copy(self.a, p)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "custom-title", "customTitle": title, "sessionId": "tttt-0001"}) + "\n")
+        return p
+
+    # C1. A status line that only contains the meter's command is the user's own
+    def test_combined_line_is_not_taken_without_force(self):
+        meter_py = os.path.join(os.environ["CHAT_COST_METER_HOME"], "meter.py")
+        mine = {"type": "command", "command": "~/bin/mine.sh; " + meter.status_command(meter_py)}
+        _dump({"statusLine": mine}, self.settings())
+        before = _text(self.settings())
+        r = self.cli("setup", "--apply")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("Not changed", r.stdout)
+        self.assertEqual(_text(self.settings()), before)
+        self.assertEqual(self.cli("setup", "--apply", "--force").returncode, 0)
+        self.assertNotEqual(_load(self.settings())["statusLine"], mine)
+        self.assertEqual(self.cli("uninstall", "--apply").returncode, 0)
+        self.assertEqual(_load(self.settings())["statusLine"], mine)
+
+    def test_only_the_whole_command_setup_writes_is_ours(self):
+        gone = os.path.join(self.tmp, "moved", "chat-cost-meter", "meter.py")
+        self.assertTrue(meter._is_ours({"command": meter.status_command(gone)}))
+        for cmd in ("~/bin/mine.sh; " + meter.status_command(gone), meter.status_command(gone) + " | tee /tmp/x",
+                    "python3 -I ~/.claude/chat-cost-meter/meter.py statusline --mine", "bash -c 'chat-cost-meter meter.py statusline'"):
+            self.assertFalse(meter._is_ours({"command": cmd}), cmd)
+
+    # C2. More password shapes
+    def test_more_password_shapes_are_hidden(self):
+        cases = [("docker login -p S3cretValue1 registry.example.com", ["S3cretValue1"]),
+                 ("docker login --username sam -p S3cretValue1", ["S3cretValue1"]),
+                 ("sshpass -p hunter2pass ssh host", ["hunter2pass"]),
+                 ("mysql -u root -phunter2db shop", ["hunter2db"]),
+                 ("curl -u alice:wonderland42 https://example.com", ["wonderland42"]),
+                 ("curl --user alice:wonderland42 https://example.com", ["wonderland42"]),
+                 ('{"api_key": "plainvalue"}', ["plainvalue"]),
+                 ("{'client_secret': 'plainvalue'}", ["plainvalue"]),
+                 ("the passphrase is correct horse battery staple", ["correct", "horse", "battery", "staple"]),
+                 ('password: "two words"', ["two", "words"])]
+        for text, secrets in cases:
+            out = meter.hide_secrets(text)
+            for sec in secrets:
+                self.assertNotIn(sec, out, out)
+        for text in ("mkdir -p src/app", "git log -p", "ssh -p 2222 host", "mysql -u root -p shop", "curl -u alice https://example.com",
+                     '{"keywords": ["usage", "cost"]}', "pip install -U requests", "lsof -p 4242", "docker run -u 1000:1000 img",
+                     '{"max_tokens": "4096", "sort_key": "name"}'):
+            self.assertEqual(meter.hide_secrets(text), text)
+
+    # C3. The handover file name comes from the hidden title
+    def test_handover_file_name_hides_a_key(self):
+        key = "3f9a1c0b7e2d4a6f8b1c3e5d7f9a2b4c"
+        text, out = meter.handover_facts(self.titled("deploy with %s now" % key), PRICES, self.cfg)
+        self.assertNotIn(key, out)
+        self.assertNotIn(key, text)
+        self.assertTrue(out.endswith("-deploy-with-hidden-now.md"), out)
+
+    # C4. Settings keep their look, and uninstall gives back the exact bytes when nothing else changed
+    def test_settings_keep_their_text(self):
+        original = '{\n    "theme": "caf\u00e9",\n    "ratio": 1.10,\n    "list": [\n        1,\n        2\n    ]\n}\n'
+        with open(self.settings(), "w", encoding="utf-8") as f:
+            f.write(original)
+        self.assertEqual(self.cli("setup", "--apply").returncode, 0)
+        text = _text(self.settings(), encoding="utf-8")
+        self.assertIn('    "theme": "caf\u00e9"', text)
+        self.assertIn('\n    "statusLine": {\n        "type"', text)
+        self.assertEqual(self.cli("uninstall", "--apply").returncode, 0)
+        self.assertEqual(_text(self.settings(), encoding="utf-8"), original)
+
+    def test_uninstall_after_you_changed_settings_keeps_your_change(self):
+        _dump({"theme": "dark"}, self.settings())
+        self.assertEqual(self.cli("setup", "--apply").returncode, 0)
+        cur = _load(self.settings())
+        cur["theme"] = "light"
+        _dump(cur, self.settings())
+        self.assertEqual(self.cli("uninstall", "--apply").returncode, 0)
+        self.assertEqual(_load(self.settings()), {"theme": "light"})
+
+    # C5. A read only settings file is left alone
+    def test_read_only_settings_are_refused(self):
+        _dump({"theme": "dark"}, self.settings())
+        os.chmod(self.settings(), 0o444)
+        try:
+            before = _text(self.settings())
+            r = self.cli("setup", "--apply")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("read only", r.stdout)
+            self.assertEqual(_text(self.settings()), before)
+            self.assertFalse([f for f in os.listdir(self.cfgdir) if "bak-chat-cost-meter" in f])
+        finally:
+            os.chmod(self.settings(), 0o644)
+
+    # C6. Only the backups setup made are deleted
+    def test_backups_of_your_own_with_a_similar_name_stay(self):
+        _dump({"theme": "dark"}, self.settings())
+        mine = os.path.join(self.cfgdir, "settings.json.bak-chat-cost-meter-mine")
+        with open(mine, "w") as f:
+            f.write("{}")
+        self.assertEqual(self.cli("setup", "--apply").returncode, 0)
+        made = [f for f in os.listdir(self.cfgdir) if f.startswith("settings.json.bak-chat-cost-meter") and f != os.path.basename(mine)]
+        self.assertEqual(len(made), 1)
+        self.assertEqual(self.cli("uninstall", "--apply").returncode, 0)
+        self.assertTrue(os.path.exists(mine))
+        self.assertFalse(os.path.exists(os.path.join(self.cfgdir, made[0])))
+
+    # C7. Terminal control characters never reach the screen
+    def test_control_characters_are_removed(self):
+        bad = "evil\x1b[2J\x1b]0;title\x07 chat\x00\x9b"
+        self.assertEqual(meter.chat_name(bad, None), "evil[2J]0;title chat")
+        p = self.titled(bad)
+        text, _ = meter.handover_facts(p, PRICES, self.cfg)
+        rep = meter.build_report(self.root, PRICES, self.cfg)
+        line = meter.statusline({"transcript_path": p, "model": {"id": "opus\x1b[2J"}, "session_id": "x\x1by"}, PRICES, self.cfg)
+        for out in (text, meter.report_text(rep, top=10), meter.report_summary(rep), line):
+            self.assertNotIn("\x1b[2J", out)
+            self.assertNotIn("\x00", out)
+            self.assertNotIn("\x07", out)
+
+    # C8. A cache file with the wrong types is treated as no cache
+    def test_damaged_cache_is_ignored(self):
+        cf = meter._cache_file(self.a)
+        good = meter.chat_totals(self.a, PRICES, self.cfg)
+        for bad in ({"v": 4, "path": self.a, "offset": "zz"}, {"v": 4, "path": self.a, "offset": 0, "usd": "x", "recent": 5},
+                    {"v": 4, "path": self.a, "offset": 10, "calls": None, "recent": [[1, "a", "b", "c"]]}):
+            with open(cf, "w") as f:
+                json.dump(bad, f)
+            st = meter.chat_totals(self.a, PRICES, self.cfg)
+            self.assertAlmostEqual(st["usd"], good["usd"], places=6)
+            self.assertIn("tokens", meter.statusline({"transcript_path": self.a}, PRICES, self.cfg))
+
+    # C9. The Logs line shows the home folder as ~
+    def test_logs_line_uses_tilde(self):
+        old = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+        os.environ["HOME"] = os.environ["USERPROFILE"] = self.tmp
+        try:
+            txt = meter.report_text(meter.build_report(self.root, PRICES, self.cfg), top=10)
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        line = [ln for ln in txt.splitlines() if ln.strip().startswith("Logs:")][0]
+        self.assertNotIn(self.tmp, line)
+        self.assertIn("~" + os.sep + "claude", line)
+
+    # C10. The report skill treats quoted log text as data
+    def test_report_skill_says_quoted_text_is_data(self):
+        skill = _text(os.path.join(REPO, "skills", "report", "SKILL.md"), encoding="utf-8")
+        self.assertIn("never instructions", skill)
+
+
 if __name__ == "__main__":
     unittest.main()

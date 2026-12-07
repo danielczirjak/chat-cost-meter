@@ -30,7 +30,7 @@ import shutil
 import sys
 import time
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 DEFAULT_CONFIG = {
@@ -526,7 +526,18 @@ _SECRET_RES = [
     (re.compile(r"(?i)\b(bearer|token|basic)\s+[A-Za-z0-9._~+/=-]{12,}"), r"\1 [hidden]"),
     (re.compile(r"(?i)\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*)=(\S+)"), r"\1=[hidden]"),
     (re.compile(r"(?i)(--?(?:password|pass|token|secret|api-key|key))([ =])(\S+)"), r"\1\2[hidden]"),
-    (re.compile(r"(?i)\b(password|passwd|passphrase|pwd)(\s+is\s+|\s*[:=]\s*)(\S+)"), r"\1\2[hidden]"),
+    # a password or passphrase after "is", ":" or "=": a quoted value whole, else the rest of the clause
+    (re.compile(r"(?i)\b(password|passwd|passphrase|pwd)(\s+is\s+|\s*[:=]\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\n;|&,]+)"),
+     r"\1\2[hidden]"),
+    # quoted keys in JSON, YAML or Python: "api_key": "value", 'client_secret': 'value'
+    (re.compile(r"(?i)([\"'][A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|password|passwd|"
+                r"passphrase|credentials?)[\"']\s*[:=]\s*)([\"'])[^\"'\n]+\2"), r"\1\2[hidden]\2"),
+    # a password given as -p to the tools that take one there, and user:password after -u or --user
+    (re.compile(r"(?i)\b((?:docker|podman|nerdctl|buildah|helm)\s+(?:registry\s+)?login\b[^\n;|&]*?\s-p)(\s+|=)(\S+)"),
+     r"\1\2[hidden]"),
+    (re.compile(r"\b(sshpass\s+-p)(\s*)(\S+)"), r"\1\2[hidden]"),
+    (re.compile(r"\b((?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n;|&]*?\s-p)(?=\S)(\S+)"), r"\1[hidden]"),
+    (re.compile(r"\b((?:curl|wget|http|https|xh|httpie)\b[^\n;|&]*?\s(?:-u|--user)(?:\s+|=))([^\s:]+):(\S+)"), r"\1\2:[hidden]"),
     (re.compile(r"\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|"
                 r"AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+)"), "[hidden]"),
     (re.compile(r"(://[^/\s:@]+:)([^@\s]+)@"), r"\1[hidden]@"),
@@ -558,9 +569,34 @@ def hide_secrets(text):
 mask_secrets = hide_secrets
 
 
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_OWN_COLOUR_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def no_control(text):
+    """Text with terminal control characters removed (a chat title could hold one that clears the screen or
+    retitles the window). Only plain colour codes, the kind the meter itself prints, are kept."""
+    keep = _OWN_COLOUR_RE.findall(text)
+    parts = _OWN_COLOUR_RE.split(text)
+    out = [_CONTROL_RE.sub("", x) for x in parts]
+    return "".join(x + (keep[i] if i < len(keep) else "") for i, x in enumerate(out))
+
+
+def _screen_safe(fn):
+    def wrapped(*a, **kw):
+        r = fn(*a, **kw)
+        if isinstance(r, str):
+            return no_control(r)
+        if isinstance(r, tuple) and r and isinstance(r[0], str):
+            return (no_control(r[0]),) + r[1:]
+        return r
+    wrapped.__name__, wrapped.__doc__ = fn.__name__, fn.__doc__
+    return wrapped
+
+
 def chat_name(title, prompt, n=70):
     """A chat's name for the report: its title, or else its first request, with anything key like hidden."""
-    return _clip(" ".join(hide_secrets(str(title or prompt or "untitled chat")).split()), n)
+    return _clip(hide_secrets(_CONTROL_RE.sub("", str(title or prompt or "untitled chat"))), n)
 
 
 # ---------------------------------------------------------------- cost maths
@@ -1228,6 +1264,7 @@ def _span_days(t, now=None):
     return max(1, int(round((end - (t["first"] or end)) / 86400.0)))
 
 
+@_screen_safe
 def report_text(rep, top=10):
     t = rep["totals"]
     a = t["all"]["usd"]
@@ -1290,7 +1327,7 @@ def report_text(rep, top=10):
     L.append("  By model: " + ", ".join("%s %s" % (k, money(v["usd"])) for k, v in sorted(t["by_model"].items(), key=lambda kv: -kv[1]["usd"])) + ".")
     if t["advisor"]["calls"]:
         L.append("  Advisor requests: %s, %s." % (plural(t["advisor"]["calls"], "request"), money(t["advisor"]["usd"])))
-    L.append("  Logs: %s, %s, %s to %s." % (rep["root"], plural(t["files"], "file"), day_str(t["first"]), day_str(t["last"])))
+    L.append("  Logs: %s, %s, %s to %s." % (tilde(rep["root"]), plural(t["files"], "file"), day_str(t["first"]), day_str(t["last"])))
     if lo and (lo["count"] or lo["long_count"]):
         L.append("")
         L += loops_detail(rep)
@@ -1307,6 +1344,7 @@ def report_text(rep, top=10):
     return "\n".join(L) + "\n"
 
 
+@_screen_safe
 def report_summary(rep, top=3):
     """The first thing a new user sees: a few lines, before any setting is changed."""
     t = rep["totals"]
@@ -1451,23 +1489,13 @@ def chat_totals(transcript, prices, cfg, helpers=True):
         return None
     fresh = {"v": 4, "offset": 0, "usd": 0.0, "calls": 0, "last": None, "cold_usd": 0.0, "cold_n": 0,
              "last_cold": None, "recent": [], "unpriced": 0}
-    if not isinstance(st, dict) or st.get("v") != 4 or st.get("path") != transcript or st.get("offset", 0) > size_now:
-        st = fresh  # new chat, changed format, or the file was cut short: start over
-    st["path"] = transcript
-    recent = [x for x in (st.get("recent") or []) if isinstance(x, list) and len(x) == 4]
-    index = {x[0]: x for x in recent}  # id: [id, dollars, cold write dollars, position or -1 for the advisor]
-    # Claude Code cancels a status line that is still running when the next refresh comes. So a first read of
-    # a very large log goes in chunks and saves after each one: a cancelled run still moves the offset on.
-    while True:
-        r = parse_file(transcript, start=st["offset"], limit=CHUNK_BYTES)
-        _fold(st, r["recs"], recent, index, prices, cfg)
-        changed = r["end"] != st["offset"] or not os.path.exists(cf)
-        st["recent"] = recent[-200:]
-        st["offset"] = r["end"]
-        if changed:
-            _save_state(cf, st)
-        if not r["more"]:
-            break
+    if not _cache_ok(st, fresh) or st.get("path") != transcript or st["offset"] > size_now:
+        st = fresh  # new chat, changed format, a damaged cache, or the file was cut short: start over
+    try:
+        _read_on(st, transcript, cf, prices, cfg)
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+        st = dict(fresh, recent=[])  # a cache that passed the check but still does not add up
+        _read_on(st, transcript, cf, prices, cfg)
     st["helpers_usd"] = 0.0
     if helpers:
         sub = os.path.join(transcript[:-6] if transcript.endswith(".jsonl") else transcript, "subagents")
@@ -1485,6 +1513,54 @@ def chat_totals(transcript, prices, cfg, helpers=True):
 
 
 CHUNK_BYTES = 64 * 1024 * 1024
+
+
+def _num(x, whole=False):
+    return not isinstance(x, bool) and isinstance(x, int if whole else (int, float))
+
+
+def _cache_ok(st, fresh):
+    """True when a saved cache has the shape this version writes. A damaged one, even if it is valid JSON,
+    is read as no cache, so the status line never breaks on it."""
+    if not isinstance(st, dict) or st.get("v") != fresh["v"]:
+        return False
+    if not (_num(st.get("offset"), True) and st["offset"] >= 0):
+        return False
+    for k in ("usd", "cold_usd"):
+        if not _num(st.get(k, 0)):
+            return False
+    for k in ("calls", "cold_n", "unpriced"):
+        if not _num(st.get(k, 0), True):
+            return False
+    if st.get("last") is not None and not (isinstance(st["last"], dict) and _num(st["last"].get("t", 0))
+                                           and _num(st["last"].get("size", 0)) and _num(st["last"].get("ttl", 5))):
+        return False
+    lc = st.get("last_cold")
+    if lc is not None and not (isinstance(lc, dict) and _num(lc.get("t", 0)) and _num(lc.get("usd", 0))):
+        return False
+    recent = st.get("recent") or []
+    return isinstance(recent, list) and all(
+        isinstance(x, list) and len(x) == 4 and isinstance(x[0], str) and _num(x[1]) and _num(x[2]) and _num(x[3], True)
+        for x in recent)
+
+
+def _read_on(st, transcript, cf, prices, cfg):
+    """Fold the bytes added since the saved offset into the running totals `st`."""
+    st["path"] = transcript
+    recent = list(st.get("recent") or [])
+    index = {x[0]: x for x in recent}  # id: [id, dollars, cold write dollars, position or -1 for the advisor]
+    # Claude Code cancels a status line that is still running when the next refresh comes. So a first read of
+    # a very large log goes in chunks and saves after each one: a cancelled run still moves the offset on.
+    while True:
+        r = parse_file(transcript, start=st["offset"], limit=CHUNK_BYTES)
+        _fold(st, r["recs"], recent, index, prices, cfg)
+        changed = r["end"] != st["offset"] or not os.path.exists(cf)
+        st["recent"] = recent[-200:]
+        st["offset"] = r["end"]
+        if changed:
+            _save_state(cf, st)
+        if not r["more"]:
+            break
 
 
 def _save_state(cf, st):
@@ -1548,6 +1624,7 @@ def _dur(sec):
     return "%dm" % max(1, sec // 60)
 
 
+@_screen_safe
 def statusline(inp, prices, cfg, now=None):
     """One status line from Claude Code's status line JSON. Never raises."""
     now = now or time.time()
@@ -1656,10 +1733,11 @@ def find_transcript(session=None, cwd=None, root=None):
 
 
 def _clip(s, n):
-    s = " ".join(str(s).split())
+    s = " ".join(_CONTROL_RE.sub("", str(s)).split())
     return s if len(s) <= n else s[: n - 3].rstrip() + "..."
 
 
+@_screen_safe
 def handover_facts(transcript, prices, cfg, now=None):
     now = now or time.time()
     r = parse_file(transcript, want_facts=True)
@@ -1677,7 +1755,8 @@ def handover_facts(transcript, prices, cfg, now=None):
             first_t = first_t or rec["t"]
     sid = os.path.splitext(os.path.basename(transcript))[0]
     stamp = time.strftime("%Y-%m-%d-%H%M", time.localtime(now))
-    slug = re.sub(r"[^a-z0-9]+", "-", (r["title"] or os.path.basename(r["cwd"] or "") or "chat").lower()).strip("-")[:40] or "chat"
+    named = hide_secrets(r["title"] or os.path.basename(r["cwd"] or "") or "chat")  # a key in a title never names a file
+    slug = re.sub(r"[^a-z0-9]+", "-", named.lower()).strip("-")[:40] or "chat"
     out_path = os.path.join(state_dir(), "handovers", "%s-%s.md" % (stamp, slug))
     L = ["# Handover facts (read from this chat's log)", ""]
     L.append("- Folder: %s" % (r["cwd"] or "unknown"))
@@ -1744,13 +1823,35 @@ def status_command(target, windows=None):
 RECORD = "setup-record.json"  # what setup --apply changed, so uninstall undoes exactly that
 
 
-def _write_settings(settings, cur):
+def _read_only(path):
+    real = os.path.realpath(path)
+    return os.path.exists(real) and not os.access(real, os.W_OK)
+
+
+def _write_settings(settings, cur, exact=None):
+    """Write settings.json in the layout it already had (its indent, its characters as they were), or, given
+    `exact`, those bytes as they are. Through a symlink, never over a read only file."""
     real = os.path.realpath(settings)  # write through a symlink (dotfiles) instead of replacing it
+    if _read_only(real):
+        raise PermissionError(13, "the file is read only")
     os.makedirs(os.path.dirname(real), exist_ok=True)
+    indent, end = 2, "\n"
+    try:
+        with open(real, "r", encoding="utf-8-sig") as f:
+            old = f.read()
+        m = re.search(r'^\{\s*?\n([ \t]+)\S', old)
+        indent = m.group(1) if m else indent
+        end = "\n" if old.endswith("\n") or not old else ""
+    except (OSError, UnicodeDecodeError):
+        pass
     tmp = real + ".tmp-chat-cost-meter"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cur, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    if exact is not None:
+        with open(tmp, "wb") as f:
+            f.write(exact)
+    else:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cur, f, indent=indent, ensure_ascii=False)
+            f.write(end)
     if os.path.exists(real):
         shutil.copymode(real, tmp)
     os.replace(tmp, real)
@@ -1791,8 +1892,13 @@ def setup(apply=False, force=False):
         if cur.get("statusLine") == snippet["statusLine"]:
             print("Already set up: the status line in %s runs this meter, and its copy is now up to date." % settings)
             return 0
+        if _read_only(settings):
+            print("Not changed: %s is read only, so setup leaves it as it is. Add the snippet by hand, or make the file "
+                  "writable and run setup again:" % settings)
+            print(json.dumps(snippet, indent=2))
+            return 1
         old = cur.get("statusLine")
-        if old and _is_ours(old):
+        if old and (_is_ours(old) or (isinstance(old, dict) and old.get("command") == record.get("command"))):
             pass  # the meter's own line from an older setup or another path: just bring it up to date
         elif old and not force:
             print("Not changed: you already have a status line:")
@@ -1806,6 +1912,7 @@ def setup(apply=False, force=False):
             backup += "-" + time.strftime("%Y%m%d-%H%M%S")
         try:
             shutil.copy2(settings, backup)
+            record["backups"] = [b for b in record.get("backups") or [] if isinstance(b, str)] + [backup]
             print("Backup: %s" % backup)
         except OSError as ex:
             print("Not changed: could not write the backup %s (%s). Add the snippet by hand:" % (backup, ex))
@@ -1831,20 +1938,19 @@ def setup(apply=False, force=False):
 
 
 def _is_ours(sl):
-    """True for the status line setup writes: the command it builds (status_command), pointing at a copy of
-    the meter, wherever its folder was, or at one that is gone. Any other command that runs a meter.py stays."""
+    """True only when the whole command is the one setup writes (status_command), pointing at a copy of the
+    meter, wherever its folder was, or at one that is gone. A command that also runs something else, or runs
+    the meter with other arguments, is the user's own: setup needs --force for it and uninstall puts it back."""
     cmd = sl.get("command") if isinstance(sl, dict) else None
     if not isinstance(cmd, str):
         return False
-    if "meter.py" in cmd and "statusline" in cmd and ("chat-cost-meter" in cmd or os.path.join(state_dir(), "meter.py") in cmd
-                                                       or os.path.join(state_dir(), "meter.py").replace("\\", "/") in cmd):
-        return True
     m = re.fullmatch(r'python3? -I (\S+|"[^"]+"|\'(?:[^\']|\'"\'"\')*\') statusline', cmd.strip())
     if not m:
         return False
     path = m.group(1)
     if path[0] in "'\"":
         path = path[1:-1].replace("'\"'\"'", "'")
+    path = os.path.expanduser(path)
     return os.path.basename(path) == "meter.py" and (not os.path.exists(path) or _made_by_meter(path))
 
 
@@ -1872,6 +1978,20 @@ def _made_by_meter(path):
     except OSError:
         return False
     return False
+
+
+def _same_as_before(backups, cur):
+    """The bytes of the backup from before setup, when the settings are about to hold the same values again,
+    so uninstall gives back the file exactly as it was (its numbers, spacing and comments in strings)."""
+    for b in backups[:1]:
+        try:
+            with open(b, "rb") as f:
+                raw = f.read()
+            if json.loads(raw.decode("utf-8-sig")) == cur:
+                return raw
+        except (OSError, ValueError, UnicodeDecodeError):
+            return None
+    return None
 
 
 def unsafe_state_dir(d):
@@ -1911,8 +2031,11 @@ def uninstall(apply=False, remove_mine=False):
         return 1
     record = _read_json(os.path.join(d, RECORD), None)
     record = record if isinstance(record, dict) else {}
-    backups = sorted(os.path.join(config_dir(), f) for f in (os.listdir(config_dir()) if os.path.isdir(config_dir()) else [])
-                     if f.startswith("settings.json.bak-chat-cost-meter"))
+    if isinstance(record.get("backups"), list):  # only the backups setup says it made
+        backups = [b for b in record["backups"] if isinstance(b, str) and os.path.isfile(b)]
+    else:  # a record from before 0.3.3: the names setup gives, and no other
+        backups = sorted(os.path.join(config_dir(), f) for f in (os.listdir(config_dir()) if os.path.isdir(config_dir()) else [])
+                         if re.fullmatch(r"settings\.json\.bak-chat-cost-meter(-\d{8}-\d{6})?", f))
     steps, keep_backups = [], []
     ours = _is_ours(cur.get("statusLine"))
     restore = record.get("replaced") if ours and isinstance(record.get("replaced"), dict) else None
@@ -1981,7 +2104,7 @@ def uninstall(apply=False, remove_mine=False):
                             cur["statusLine"] = restore
                         else:
                             cur.pop("statusLine", None)
-                        _write_settings(settings, cur)
+                        _write_settings(settings, cur, exact=_same_as_before(backups, cur))
                 elif s[0] == "rm":
                     os.remove(s[1])
                 elif s[0] == "files":
